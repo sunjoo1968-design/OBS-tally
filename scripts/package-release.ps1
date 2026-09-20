@@ -46,3 +46,17 @@ $writeZip = { param($name, $entries, $hashes)
 }
 & $writeZip 'runtime' $files (& $manifest $files)
 & $writeZip 'firmware' $firmwareFiles (& $manifest $firmwareFiles)
+
+$releaseEntries = @(
+    Get-Item -LiteralPath (Join-Path $root "release\OBS-tally-v$Version-runtime.zip")
+    Get-Item -LiteralPath (Join-Path $root "release\OBS-tally-v$Version-firmware.zip")
+    Get-Item -LiteralPath (Join-Path $root "release\README_v$Version.md")
+)
+$releaseHashes = (($releaseEntries | ForEach-Object {
+    "$( (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() )  $($_.Name)"
+}) -join "`n") + "`n"
+[System.IO.File]::WriteAllText(
+    (Join-Path $root "release\SHA256SUMS_v$Version.txt"),
+    $releaseHashes,
+    $utf8
+)
