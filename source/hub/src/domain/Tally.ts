@@ -8,6 +8,9 @@ export enum ConnectionState {
 }
 
 const vmixMixSourcePrefix = "vmix-mix-source:"
+const vmixSourcePrefix = "vmix-source:"
+const obsSceneSourcePrefix = "obs-scene-source:"
+const obsSourcePrefix = "obs-source:"
 const maxLogEntries = 500
 
 type ClientAddress = {
@@ -111,6 +114,25 @@ export abstract class Tally {
 
     private isPatchChannelIn(channelId: string, channelNames: string[]) {
         if (channelNames.indexOf(channelId) !== -1) { return true }
+
+        if (channelId.startsWith(obsSceneSourcePrefix)) {
+            const path = channelId.slice(obsSceneSourcePrefix.length)
+            const separator = path.indexOf(":")
+            if (separator !== -1) {
+                try {
+                    const sourceName = decodeURIComponent(path.slice(separator + 1))
+                    if (channelNames.includes(`${obsSourcePrefix}${sourceName}`)) return true
+                } catch (_) {
+                    // Keep malformed saved IDs isolated instead of failing all tally updates.
+                }
+            }
+        }
+
+        if (channelId.startsWith(vmixMixSourcePrefix)) {
+            const parts = channelId.split(":")
+            const sourceId = parts.slice(2).join(":")
+            if (sourceId && channelNames.includes(`${vmixSourcePrefix}${sourceId}`)) return true
+        }
 
         const tallyName = this.name.toLowerCase()
         return channelNames.some(channelName => {

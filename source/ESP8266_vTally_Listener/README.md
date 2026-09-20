@@ -33,7 +33,7 @@ Arduino CLI and NodeMCU `luac.cross`; see the legacy README for the compiler.
 - Appended EEPROM CRC and string validation; erased CRC slots support older settings. CRC is integrity detection, not atomic recovery.
 - Skip identical pixel output, refresh OLED at most every 100ms for changed state and every second otherwise; continue if display buffer allocation fails.
 
-See [test results and limitations](../../docs/LISTENER_STABILITY_REVIEW_v1.5.10.md).
+See [test results and limitations](../../docs/LISTENER_STABILITY_REVIEW_v1.5.12.md).
 Updating through the existing Hub Firmware page erases board settings; enter all
 required WiFi/Hub/name values first. EEPROM compatibility matters only when an
 external programming method deliberately retains the settings sector.

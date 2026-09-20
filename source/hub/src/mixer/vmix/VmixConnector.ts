@@ -9,6 +9,10 @@ import path from 'path'
 
 // @see https://www.vmix.com/help20/index.htm?TCPAPI.html
 const vmixMixSourcePrefix = "vmix-mix-source:"
+const vmixSourcePrefix = "vmix-source:"
+const vmixMainContextId = "vmix-output:main"
+const vmixMixContextPrefix = "vmix-output:mix:"
+const maxReceiveBufferLength = 4 * 1024 * 1024
 
 class VmixConnector implements Connector {
     configuration: VmixConfiguration
@@ -23,15 +27,21 @@ class VmixConnector implements Connector {
     waitForHelloTimeout?: NodeJS.Timeout
     private receiveBuffer: string = ""
     private pendingXmlQueryTimeout?: NodeJS.Timeout
+    private xmlResponseTimeout?: NodeJS.Timeout
     private lastXmlQueryAt: number = 0
     private xmlQueryMinInterval: number
+    xmlResponseTimeoutMs: number
+    private xmlQueryPending: boolean = false
+    private xmlQueryDirty: boolean = false
     private tallyPrograms: string[] = []
     private tallyPreviews: string[] = []
     private mixPrograms: string[] = []
     private mixPreviews: string[] = []
     private mixInputNumbers: Set<string> = new Set()
-    private inputNames: {[inputNumber: string]: string} = {}
+    private sourceInputNumbers: Set<string> = new Set()
     private shouldReconnect: boolean = false
+    private reconnectDelay: number = 500
+    private lastChannelSignature: string = ""
 
     constructor(configuration: VmixConfiguration, communicator: MixerCommunicator) {
         this.configuration = configuration
@@ -40,12 +50,16 @@ class VmixConnector implements Connector {
         this.wasSubcribeOkReceived = false
         this.xmlQueryInterval = 250
         this.xmlQueryMinInterval = 100
+        this.xmlResponseTimeoutMs = 3000
         this.waitForHelloPeriod = 5000
     }
     connect() {
+        if (this.shouldReconnect && this.client && !this.client.destroyed) { return }
         this.shouldReconnect = true
         const client = new net.Socket()
         this.client = client
+        client.setNoDelay(true)
+        client.setKeepAlive(true, 2000)
 
         const connectClient = () => {
             this.wasHelloReceived = false
@@ -57,10 +71,12 @@ class VmixConnector implements Connector {
         const reconnectClient = () => {
             if (!this.shouldReconnect || this.reconnectTimeout) { return }
             if (!client.destroyed) client.destroy()
+            const delay = this.reconnectDelay
+            this.reconnectDelay = Math.min(this.reconnectDelay * 2, 5000)
             this.reconnectTimeout = setTimeout(() => {
                 this.reconnectTimeout = undefined
                 if (this.shouldReconnect) this.connect()
-            }, 500)
+            }, delay)
         }
 
         connectClient()
@@ -83,7 +99,7 @@ class VmixConnector implements Connector {
             client.write("SUBSCRIBE TALLY\r\n")
             // @TODO: we need to poll for new channels or renames. Is there a way to subscribe to those?
             this.intervalHandle = setInterval(() => this.queryXml(), this.xmlQueryInterval)
-            this.queryXml(true)
+            this.queryXml()
         })
 
         client.on("timeout", () => {
@@ -94,10 +110,12 @@ class VmixConnector implements Connector {
             console.error(`${error.name}: ${error.message}`)
         })
 
-        client.on('data', this.onData.bind(this))
+        client.on('data', data => this.onData(client, data))
 
         client.on('close', (hadError) => {
+            if (this.client && this.client !== client) { return }
             this.communicator.notifyMixerIsDisconnected()
+            this.communicator.notifyProgramPreviewChanged(null, null)
             console.log("Connection to vMix closed")
 
             if(this.intervalHandle) {
@@ -112,7 +130,20 @@ class VmixConnector implements Connector {
                 clearTimeout(this.waitForHelloTimeout)
                 this.waitForHelloTimeout = undefined
             }
+            if (this.xmlResponseTimeout) {
+                clearTimeout(this.xmlResponseTimeout)
+                this.xmlResponseTimeout = undefined
+            }
             this.receiveBuffer = ""
+            this.xmlQueryPending = false
+            this.xmlQueryDirty = false
+            this.lastChannelSignature = ""
+            this.tallyPrograms = []
+            this.tallyPreviews = []
+            this.mixPrograms = []
+            this.mixPreviews = []
+            this.mixInputNumbers.clear()
+            this.sourceInputNumbers.clear()
 
             if (this.shouldReconnect) {
                 console.debug(hadError ? "Reconnecting to vMix after an error" : "Reconnecting to vMix after the connection closed")
@@ -127,11 +158,16 @@ class VmixConnector implements Connector {
             this.waitForHelloTimeout = undefined
         }
         console.log("Connection to vMix complete")
+        this.reconnectDelay = 500
         this.communicator.notifyMixerIsConnected()
     }
-    private queryXml(immediate: boolean = false) {
+    private queryXml() {
         const client = this.client
         if (!client || client.connecting || client.destroyed) {
+            return
+        }
+        if (this.xmlQueryPending) {
+            this.xmlQueryDirty = true
             return
         }
 
@@ -141,21 +177,27 @@ class VmixConnector implements Connector {
             if (!this.pendingXmlQueryTimeout) {
                 this.pendingXmlQueryTimeout = setTimeout(() => {
                     this.pendingXmlQueryTimeout = undefined
-                    this.queryXml(true)
+                    this.queryXml()
                 }, this.xmlQueryMinInterval - elapsed)
             }
             return
         }
 
         this.lastXmlQueryAt = now
+        this.xmlQueryPending = true
         client.write("XML\r\n")
+        this.xmlResponseTimeout = setTimeout(() => {
+            if (this.client === client && this.xmlQueryPending && !client.destroyed) {
+                client.destroy(new Error("vMix XML response timed out"))
+            }
+        }, this.xmlResponseTimeoutMs)
     }
     private flushCompleteCommands() {
         const commands = this.receiveBuffer.split("\r\n")
         this.receiveBuffer = commands.pop() || ""
         commands.forEach(command => {
             if (command === "") { return }
-            console.debug(`> ${command}`)
+            console.debug(command.startsWith("<vmix>") ? `> <vmix> (${command.length} characters)` : `> ${command}`)
             if (command.startsWith("VERSION OK")) {
                 this.wasHelloReceived = true
                 console.debug("Connection to vMix established")
@@ -166,18 +208,23 @@ class VmixConnector implements Connector {
                 if (this.wasHelloReceived && this.wasSubcribeOkReceived) { this.onConnectionComplete() }
             } else if (command.startsWith("TALLY OK")) {
                 this.handleTallyCommand(command)
-                this.queryXml(true)
+                this.queryXml()
             } else if (command.startsWith("XML ")) {
                 // @TODO: it would be better to detect the "XML" response itself, not the payload
             } else if (command.startsWith("<vmix>")) {  
                 this.handleXmlCommand(command)
             } else {
-                console.debug("Ignoring unkown command from vmix")
+                console.debug("Ignoring unknown command from vMix")
             }
         }, this)
     }
-    private onData(data: Buffer) {
+    private onData(client: net.Socket, data: Buffer) {
+        if (this.client !== client) { return }
         this.receiveBuffer += data.toString()
+        if (this.receiveBuffer.length > maxReceiveBufferLength) {
+            client.destroy(new Error("vMix response exceeded the receive buffer limit"))
+            return
+        }
         this.flushCompleteCommands()
     }
     private handleTallyCommand(command: string) {
@@ -258,19 +305,6 @@ class VmixConnector implements Connector {
 
         return resolve(value)
     }
-    private normalizeInputName(name: string) {
-        return name.toLowerCase().replace(/[^a-z0-9가-힣]/gi, "")
-    }
-    private findRefByName(name: string, names: {[inputNumber: string]: string}) {
-        const normalized = this.normalizeInputName(name)
-        const entry = Object.entries(names).find(([, inputName]) => this.normalizeInputName(inputName.toString()) === normalized)
-        if (!entry) { return undefined }
-
-        return {
-            id: entry[0],
-            name: entry[1].toString(),
-        }
-    }
     private findRefInText(input: any, names: {[inputNumber: string]: string}) {
         const text = JSON.stringify(input)
         return Object.entries(names).reduce((results, [id, name]) => {
@@ -315,11 +349,19 @@ class VmixConnector implements Connector {
     private notifyProgramPreviewChanged() {
         const tallyPrograms = this.tallyPrograms.filter(channelId => !this.mixInputNumbers.has(channelId))
         const tallyPreviews = this.tallyPreviews.filter(channelId => !this.mixInputNumbers.has(channelId))
-        const programs = Array.from(new Set([...tallyPrograms, ...this.mixPrograms]))
-        const previews = Array.from(new Set([...tallyPreviews, ...this.mixPreviews]))
+        const canonical = (channelIds: string[]) => channelIds
+            .filter(channelId => this.sourceInputNumbers.has(channelId))
+            .map(channelId => `${vmixSourcePrefix}${channelId}`)
+        const programs = Array.from(new Set([...tallyPrograms, ...canonical(tallyPrograms), ...this.mixPrograms]))
+        const previews = Array.from(new Set([...tallyPreviews, ...canonical(tallyPreviews), ...this.mixPreviews]))
         this.communicator.notifyProgramPreviewChanged(programs, previews)
     }
     private handleXmlCommand(command: string) {
+        if (this.xmlResponseTimeout) clearTimeout(this.xmlResponseTimeout)
+        this.xmlResponseTimeout = undefined
+        this.xmlQueryPending = false
+        const queryAgain = this.xmlQueryDirty
+        this.xmlQueryDirty = false
         xml2js.parseString(command, (error, result) => {
             if (error) {
                 console.error(`Error parsing XML response from vMix: ${error}`)
@@ -334,13 +376,21 @@ class VmixConnector implements Connector {
                         map[inputNumber] = input.$?.shortTitle || inputNumber
                         return map
                     }, {})
-                    this.inputNames = names
                     const mixNodes = (result.vmix || {}).mix || []
-                    this.communicator.notifyChannels(this.createChannels(inputList, names))
+                    const channelSignature = JSON.stringify(inputList.map(input => ({
+                        number: input.$?.number,
+                        type: input.$?.type,
+                        shortTitle: input.$?.shortTitle,
+                    })))
+                    if (channelSignature !== this.lastChannelSignature) {
+                        this.lastChannelSignature = channelSignature
+                        this.communicator.notifyChannels(this.createChannels(inputList, names))
+                    }
                     this.updateMixTallyState(inputList, names, mixNodes)
                     this.writeMixDebug(inputList, names, mixNodes)
                 }
             }
+            if (queryAgain) this.queryXml()
         })
     }
     private writeMixDebug(inputs: any[], names: {[inputNumber: string]: string}, mixNodes: any[]) {
@@ -371,11 +421,16 @@ class VmixConnector implements Connector {
         return `${vmixMixSourcePrefix}${mixNumber}:${sourceId}`
     }
 
+    private createMixContextId(mixNumber: string) {
+        return `${vmixMixContextPrefix}${mixNumber}`
+    }
+
     private createChannels(inputs: any[], names: {[inputNumber: string]: string}) {
-        const channels: Channel[] = inputs.map((input, idx) => {
+        const sourceInputs = inputs.filter(input => input.$?.type !== "Mix")
+        const channels: Channel[] = sourceInputs.map((input, idx) => {
             const inputNumber = input.$?.number?.toString() || (idx + 1).toString()
             const inputName = input.$?.shortTitle || names[inputNumber] || inputNumber
-            return new Channel(inputNumber, inputName)
+            return new Channel(`${vmixSourcePrefix}${inputNumber}`, inputName, "source", vmixMainContextId, "Main", "mix")
         })
 
         inputs.forEach(input => {
@@ -386,11 +441,17 @@ class VmixConnector implements Connector {
             const mixName = attrs.shortTitle || (mixNumber ? names[mixNumber] : undefined) || `Mix${mixNumber}`
             if (!mixNumber) { return }
 
-            Object.entries(names).forEach(([sourceNumber, sourceName]) => {
+            sourceInputs.forEach((sourceInput, idx) => {
+                const sourceNumber = sourceInput.$?.number?.toString() || (idx + 1).toString()
+                const sourceName = sourceInput.$?.shortTitle || names[sourceNumber] || sourceNumber
                 if (sourceNumber === mixNumber) { return }
                 channels.push(new Channel(
                     this.createMixSourceChannelId(mixNumber, sourceNumber),
-                    `${mixName}: ${sourceName}`,
+                    sourceName.toString(),
+                    "source",
+                    this.createMixContextId(mixNumber),
+                    mixName.toString(),
+                    "mix",
                 ))
             })
         })
@@ -427,6 +488,7 @@ class VmixConnector implements Connector {
 
         target.push(this.createMixSourceChannelId(mixInputNumber, ref.id))
         target.push(this.createMixSourceChannelId(mixInputNumber, ref.name))
+        target.push(`${vmixSourcePrefix}${ref.id}`)
     }
     private addVisibleMixTallyState(programs: string[], previews: string[], mixInputNumber: string, refs: {active?: {id: string, name: string}, preview?: {id: string, name: string}}) {
         const isMixOnProgram = this.tallyPrograms.includes(mixInputNumber)
@@ -446,6 +508,9 @@ class VmixConnector implements Connector {
         const previews: string[] = []
         const mixInputNumbers = new Set<string>()
         const mixInputs = this.getMixInputs(inputs)
+        this.sourceInputNumbers = new Set(inputs
+            .filter(input => input.$?.type !== "Mix")
+            .map((input, idx) => input.$?.number?.toString() || (idx + 1).toString()))
 
         mixInputs.forEach(input => {
             const attrs = input.$ || {}
@@ -492,10 +557,13 @@ class VmixConnector implements Connector {
                 clearTimeout(this.pendingXmlQueryTimeout)
                 this.pendingXmlQueryTimeout = undefined
             }
-            if (this.waitForHelloTimeout) {
-                clearTimeout(this.waitForHelloTimeout)
-                this.waitForHelloTimeout = undefined
+            if (this.xmlResponseTimeout) {
+                clearTimeout(this.xmlResponseTimeout)
+                this.xmlResponseTimeout = undefined
             }
+            this.xmlQueryPending = false
+            this.xmlQueryDirty = false
+            this.lastChannelSignature = ""
             if (this.client && ! this.client.destroyed) {
                 const client = this.client
                 // @TODO: check if client is still connected and disconnect gracefully

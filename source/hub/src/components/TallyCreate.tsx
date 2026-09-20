@@ -4,7 +4,7 @@ import React, { useState } from 'react'
 import useChannels from '../hooks/useChannels'
 import { socket } from '../hooks/useSocket'
 import useTallies from '../hooks/useTallies'
-import ChannelSelector from './ChannelSelector'
+import ChannelAssignmentSelector from './ChannelAssignmentSelector'
 
 const useStyles = makeStyles(theme => {
   return {
@@ -13,8 +13,9 @@ const useStyles = makeStyles(theme => {
       alignItems: "center",
       justifyContent: "center",
       border: "dashed 1px " + theme.palette.grey[700],
-      width: "250px",
-      margin: theme.spacing(1),
+      width: "100%",
+      minHeight: "56px",
+      margin: 0,
       padding: theme.spacing(2),
       overflow: "hidden",
       background: "transparent",
@@ -24,7 +25,8 @@ const useStyles = makeStyles(theme => {
     },
     formWrapper: {
       margin: "0 auto",
-      maxWidth: "250px",
+      width: "100%",
+      maxWidth: "520px",
     },
     mb: {
       marginBottom: theme.spacing(2),
@@ -61,7 +63,6 @@ function TallyCreatePopup({classes, open, onClose}: TallyCreatePopupProps) {
   }
 
   function handleCreate() {
-    console.log(channelId)
     createTally(name, channelId)
     onClose()
   }
@@ -87,7 +88,7 @@ function TallyCreatePopup({classes, open, onClose}: TallyCreatePopupProps) {
             onChange={(e) => setName(e.target.value)}
             autoFocus={true}
           />
-          <ChannelSelector value={channelId} channels={channels} onChange={setChannelId} />
+          <ChannelAssignmentSelector value={channelId} channels={channels} onChange={setChannelId} />
         </div>
         
         <DialogActions>

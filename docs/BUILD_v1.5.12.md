@@ -1,4 +1,4 @@
-# v1.5.10 빌드 안내
+# v1.5.12 빌드 안내
 
 캐시·다운로드한 컴파일러·node_modules·빌드 중간 결과는 정리하여 배포하지 않습니다.
 새 환경에서는 아래 도구/의존성을 먼저 준비합니다. 실행 ZIP을 사용하는 경우에는 빌드 도구가 필요하지 않습니다.
@@ -54,9 +54,9 @@ Hub를 빌드한 뒤 저장소 루트에서 실행합니다.
 
 ```powershell
 .\scripts\package-release.ps1
-node scripts\verify-listener-binaries.cjs release\v1.5.10\firmware
+node scripts\verify-listener-binaries.cjs release\v1.5.12\firmware
 cd source\hub
-node scripts\verify-runtime.cjs portable\vtally-server.exe ..\..\release\v1.5.10
+node scripts\verify-runtime.cjs portable\vtally-server.exe ..\..\release\v1.5.12
 ```
 
 문서만 바뀌고 기존 검증 실행 파일을 사용할 때는 `package-release.ps1 -UseExistingExecutable`입니다.
@@ -64,5 +64,6 @@ node scripts\verify-runtime.cjs portable\vtally-server.exe ..\..\release\v1.5.10
 SHA256SUMS는 런타임/펌웨어 ZIP별로 포함된 파일만 기록합니다.
 기존 실제 설정은 Git에도 추가하지 않습니다.
 
-GitHub 게시: 소스/펌웨어는 커밋 후 push, 실행 ZIP/릴리즈 문서/해시는 v1.5.10 Release asset으로 업로드합니다.
-현재 워킹 트리에는 프로젝트 v1.5.10 배포물만 유지하며, Git 이력/이전 GitHub 릴리즈는 삭제하지 않습니다.
+GitHub 게시: 소스/펌웨어는 커밋 후 push, 실행 ZIP/릴리즈 문서/해시는 v1.5.12 Release asset으로 업로드합니다.
+현재 소스와 배포 기준은 v1.5.12입니다. 이전 로컬 실행 폴더는 설정 복구용으로 남길 수 있으며,
+Git 이력/이전 GitHub 릴리즈는 삭제하지 않습니다.

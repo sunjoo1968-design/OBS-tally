@@ -5,7 +5,7 @@ import Layout from '../components/layout/Layout'
 import Tally from '../domain/Tally'
 import useTallies from '../hooks/useTallies'
 import TallyComponent from '../components/Tally'
-import { Box, Button, ButtonGroup, makeStyles, Tooltip, Typography } from '@material-ui/core'
+import { Button, ButtonGroup, makeStyles, Tooltip, Typography } from '@material-ui/core'
 import DesktopWindowsIcon from '@material-ui/icons/DesktopWindows'
 import WifiIcon from '@material-ui/icons/Wifi'
 import ServerIcon from '@material-ui/icons/Dns';
@@ -27,6 +27,18 @@ const useStyles = makeStyles(theme => {
     },
     alert: {
       marginBottom: theme.spacing(2)
+    },
+    tallyList: {
+      display: "grid",
+      gridTemplateColumns: "repeat(4, minmax(0, 1fr))",
+      gap: theme.spacing(1.5),
+      width: "100%",
+      [theme.breakpoints.down('sm')]: {
+        gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+      },
+      [theme.breakpoints.down('xs')]: {
+        gridTemplateColumns: "minmax(0, 1fr)",
+      },
     },
   }
 })
@@ -95,10 +107,10 @@ const IndexPage = () => {
           <Typography>We will try to reconnect automatically, but you might also try to reload the page.</Typography>
         </Alert>
       )}
-      <Box display="flex" flexWrap="wrap" justifyContent="flex-start" alignItems="stretch" alignContent="flex-start"><>
+      <div className={classes.tallyList}>
         {tallies ? tallies.map(tally => <TallyComponent tally={tally} key={tally.name} />) : "" /* @TODO: loading */}
         <TallyCreate />
-      </></Box>
+      </div>
     </Layout>
   )
 }

@@ -1,24 +1,25 @@
 import React from 'react'
-import ChannelSelector from '../components/ChannelSelector'
+import ChannelAssignmentSelector from './ChannelAssignmentSelector'
 import { Tally as TallyType } from '../domain/Tally'
 import useChannels from '../hooks/useChannels'
 import useProgramPreview from '../hooks/useProgramPreview'
 import { socket } from '../hooks/useSocket'
-import { Button, IconButton, NativeSelect, Paper, Tooltip } from '@material-ui/core'
+import { Paper, Typography } from '@material-ui/core'
 import { makeStyles } from '@material-ui/core'
 import TallyMenu from './TallyMenu'
-import DeleteIcon from '@material-ui/icons/Delete'
 
 
 const useStyles = makeStyles(theme => {
     return {
         tally: {
             border: "solid 1px " + theme.palette.grey[800],
-            width: "330px",
-            maxWidth: "calc(100vw - 24px)",
-            margin: theme.spacing(1),
+            width: "100%",
+            margin: 0,
             backgroundColor: theme.palette.grey[700],
             overflow: "hidden",
+            display: "flex",
+            flexDirection: "column",
+            minHeight: "260px",
         },
         borderInPreview: {
             borderColor: theme.palette.success.main,
@@ -44,6 +45,7 @@ const useStyles = makeStyles(theme => {
             alignItems: "center",
             padding: theme.spacing(1, 1, 1, 2),
             borderBottom: "1px solid " + theme.palette.grey[800],
+            minHeight: "48px",
         },
         tallyHeadTitle:  {
 
@@ -52,62 +54,63 @@ const useStyles = makeStyles(theme => {
 
         },
         tallyBody: {
-            padding: theme.spacing(2)
-        },
-        conditionRow: {
+            padding: theme.spacing(1.5, 2),
+            boxSizing: "border-box",
             display: "flex",
-            alignItems: "center",
-            gap: theme.spacing(1),
-            marginBottom: theme.spacing(1),
-            width: "100%",
-        },
-        conditionSelect: {
-            flexGrow: 1,
-            minWidth: 0,
-            width: "100%",
-            overflow: "hidden",
-        },
-        removeButtonWrap: {
-            flex: "0 0 36px",
-            width: "36px",
-            display: "flex",
+            flexDirection: "column",
             justifyContent: "center",
+            flexGrow: 1,
         },
-        matchMode: {
-            marginBottom: theme.spacing(1),
-            width: "100%",
-        },
-        matchModeSelect: {
-            minHeight: "42px",
-            paddingTop: `${theme.spacing(1.25)}px !important`,
-            paddingBottom: `${theme.spacing(1.25)}px !important`,
-            paddingLeft: `${theme.spacing(1.5)}px !important`,
-            paddingRight: theme.spacing(4),
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-            lineHeight: "22px",
-        },
-        addSource: {
-            width: "100%",
+        legacyAssignment: {
+            marginTop: theme.spacing(1),
+            color: theme.palette.warning.light,
+            fontSize: "0.75rem",
         },
         tallyFoot: {
             padding: theme.spacing(1, 2),
-            borderTop: "1px solid " + theme.palette.grey[800],
             fontSize: "0.75rem",
             display: "flex",
             justifyContent: "space-between",
             width: "100%",
+            boxSizing: "border-box",
             textTransform: "uppercase",
             fontWeight: "bold",
+            alignItems: "center",
+            borderTop: "1px solid " + theme.palette.grey[800],
+            minHeight: "52px",
         },
-        tallyFootMissing: {
-            backgroundColor: theme.palette.warning.main,
-            color: theme.palette.getContrastText(theme.palette.warning.main)
+        connectionConnected: {
+            backgroundColor: "#00695c",
+            color: "#ffffff",
+        },
+        connectionMissing: {
+            backgroundColor: "#8a5a00",
+            color: "#ffffff",
+        },
+        connectionDisconnected: {
+            backgroundColor: theme.palette.grey[800],
+            color: theme.palette.grey[300],
         },
         tallyFootItem: {
             textAlign: "center",
             flexGrow: 1,
+        },
+        connectionDot: {
+            borderRadius: "50%",
+            display: "inline-block",
+            height: "8px",
+            marginRight: theme.spacing(0.75),
+            width: "8px",
+            backgroundColor: "currentColor",
+        },
+        connectionAddress: {
+            color: "inherit",
+            fontSize: "0.68rem",
+            marginLeft: theme.spacing(1),
+            opacity: 0.85,
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
         },
     }
 })
@@ -122,31 +125,11 @@ function Tally({ tally, className }: TallyProps) {
     const [programs, previews] = useProgramPreview()
     const classes = useStyles()
 
-    const patchTally = function (tally, channelIds, channelMatchMode = tally.channelMatchMode) {
-        socket.emit('tally.patch.channels', tally.name, tally.type, channelIds, channelMatchMode)
+    const patchTally = function (tally, channelId: string|null) {
+        socket.emit('tally.patch.channels', tally.name, tally.type, channelId ? [channelId] : [], 'or')
     }
     const patchChannelIds = tally.getPatchChannelIds()
-    const selectableChannels = channels || []
-    const selectedChannelSet = new Set(patchChannelIds)
-    const selectableAddChannels = selectableChannels.filter(channel => !selectedChannelSet.has(channel.id))
-    const addChannel = () => {
-        const nextChannel = selectableAddChannels[0]
-        if (nextChannel) {
-            patchTally(tally, [...patchChannelIds, nextChannel.id])
-        }
-    }
-    const updateChannel = (index: number, value: string|null) => {
-        const nextChannelIds = [...patchChannelIds]
-        if (value) {
-            nextChannelIds[index] = value
-        } else {
-            nextChannelIds.splice(index, 1)
-        }
-        patchTally(tally, nextChannelIds)
-    }
-    const removeChannel = (index: number) => {
-        patchTally(tally, patchChannelIds.filter((_, idx) => idx !== index))
-    }
+    const assignmentValue = patchChannelIds[0]
 
     const classRoot: string[] = []
     className && classRoot.push(className)
@@ -175,6 +158,14 @@ function Tally({ tally, className }: TallyProps) {
         }
     }
 
+    const connectionState = tally.isActive() ? (tally.isMissing() ? "missing" : "connected") : "disconnected"
+    const connectionClass = connectionState === "connected"
+        ? classes.connectionConnected
+        : connectionState === "missing" ? classes.connectionMissing : classes.connectionDisconnected
+    const connectionAddress = tally.isUdpTally()
+        ? (tally.address && tally.port ? `${tally.address}:${tally.port}` : "")
+        : (tally.isWebTally() ? tally.connectedClients.map(client => client.address).join(", ") : "")
+
     return (<>
         <Paper data-color={dataColor} data-isactive={isActive} className={classRoot.join(" ")} data-testid={`tally-${tally.name}`}>
             <div className={classHead.join(" ")}><>
@@ -182,44 +173,16 @@ function Tally({ tally, className }: TallyProps) {
                 <TallyMenu className={classes.tallyHeadIcon} tally={tally} />
             </></div>
             <div className={classes.tallyBody}>
-                {patchChannelIds.length > 1 && (
-                    <NativeSelect
-                        className={classes.matchMode}
-                        classes={{select: classes.matchModeSelect}}
-                        value={tally.channelMatchMode}
-                        onChange={event => patchTally(tally, patchChannelIds, event.target.value === "and" ? "and" : "or")}
-                    >
-                        <option value="or">OR - Any source</option>
-                        <option value="and">AND - All sources</option>
-                    </NativeSelect>
-                )}
-                {(patchChannelIds.length > 0 ? patchChannelIds : [undefined]).map((channelId, index) => (
-                    <div className={classes.conditionRow} key={`${channelId || "unpatched"}-${index}`}>
-                        <div className={classes.conditionSelect}>
-                            <ChannelSelector value={channelId} channels={channels} onChange={value => updateChannel(index, value)} />
-                        </div>
-                        {patchChannelIds.length > 1 && (
-                            <Tooltip title="Remove source"><span className={classes.removeButtonWrap}>
-                                <IconButton size="small" onClick={() => removeChannel(index)}>
-                                    <DeleteIcon fontSize="small" />
-                                </IconButton>
-                            </span></Tooltip>
-                        )}
-                    </div>
-                ))}
-                <Button
-                    className={classes.addSource}
-                    size="small"
-                    variant="outlined"
-                    disabled={selectableAddChannels.length === 0}
-                    onClick={addChannel}
-                >
-                    Add Source
-                </Button>
+                <ChannelAssignmentSelector
+                    value={assignmentValue}
+                    channels={channels}
+                    onChange={value => patchTally(tally, value)}
+                />
+                {patchChannelIds.length > 1 && <Typography className={classes.legacyAssignment}>Legacy combined assignment active</Typography>}
             </div>
-            <div className={classes.tallyFoot + (tally.isActive() && tally.isMissing() ? " " + classes.tallyFootMissing : "")}>
-                <div className={classes.tallyFootItem}>{ tally.isActive() ? (tally.isMissing() ? "missing": "connected") : "disconnected" }</div>
-                {tally.isUdpTally() && tally.address && tally.port && (<div className={classes.tallyFootItem}>{tally.address}:{tally.port}</div>)}
+            <div className={`${classes.tallyFoot} ${connectionClass}`}>
+                <div className={classes.tallyFootItem}><span className={classes.connectionDot} />{connectionState}</div>
+                {connectionAddress && <div className={classes.connectionAddress}>{connectionAddress}</div>}
             </div>
         </Paper>
     </>)

@@ -122,3 +122,25 @@ describe('toJson/fromJson', () => {
         expect(tally.configuration.getOperatorLightBrightness()).toEqual(42)
     })
 })
+
+describe('hierarchical source compatibility', () => {
+    test('an OBS scene source follows the same source through nested scenes and groups', () => {
+        const tally = new WebTally('Cam01', 'obs-scene-source:Camera-01:cam01')
+
+        expect(tally.isIn(['obs-source:cam01'])).toBe(true)
+        expect(tally.isIn(['obs-source:cam02'])).toBe(false)
+    })
+
+    test('an encoded OBS source name is restored before matching', () => {
+        const tally = new WebTally('Cam01', 'obs-scene-source:PGM%20Scene:cam%2001%3Awide')
+
+        expect(tally.isIn(['obs-source:cam 01:wide'])).toBe(true)
+    })
+
+    test('a vMix Mix source also follows its canonical source on Main', () => {
+        const tally = new WebTally('Cam01', 'vmix-mix-source:5:1')
+
+        expect(tally.isIn(['vmix-source:1'])).toBe(true)
+        expect(tally.isIn(['vmix-source:2'])).toBe(false)
+    })
+})

@@ -1,4 +1,4 @@
-# OBS Tally v1.5.10
+# OBS Tally v1.5.12
 
 Wireless tally system for OBS Studio, vMix and ATEM, maintained by SunjooAN.
 Portable Windows Hub, current ESP8266/NodeMCU V3 firmware and legacy NodeMCU Lua listeners.
@@ -7,14 +7,13 @@ Portable Windows Hub, current ESP8266/NodeMCU V3 firmware and legacy NodeMCU Lua
 
 ## Download and Run
 
-- [Windows runtime ZIP](https://github.com/sunjoo1968-design/OBS-tally/releases/download/v1.5.10/OBS-tally-v1.5.10-runtime.zip)
-- [Firmware-only ZIP](https://github.com/sunjoo1968-design/OBS-tally/releases/download/v1.5.10/OBS-tally-v1.5.10-firmware.zip)
-- [Release notes](release/README_v1.5.10.md)
+- [GitHub releases](https://github.com/sunjoo1968-design/OBS-tally/releases)
+- [v1.5.12 release notes](release/README_v1.5.12.md)
 
 Extract the runtime ZIP, run `vtally-web.exe`, and open `http://localhost:3000/`.
 Keep the included `firmware/` directory next to the executable.
 Windows x64 requires no separate Java, Node.js or .NET installation.
-In this workspace, the executable is `release/v1.5.10/vtally-web.exe`.
+In this workspace, the executable is `release/v1.5.12/vtally-web.exe`.
 
 Back up existing `wifi-tally.json` and `vtally-web-options.json` before replacing
 the Hub. Only sample settings are distributed. Use a trusted LAN; do not expose
@@ -22,9 +21,9 @@ the management UI to the internet, and enable OBS WebSocket authentication.
 
 ## Current Features
 
-- OBS WebSocket v5 scene/group/source matching, bounded requests, event coalescing and safe collection changes.
-- vMix Mix2 tally only when Mix2 is visible on main PGM/PVW; ATEM support.
-- Multiple channel conditions with AND/OR and persistent listener assignments.
+- OBS WebSocket v5 `scene -> subordinate source` assignment; one source follows the same camera through scenes and nested groups.
+- vMix `Main/Mix -> input source` assignment; one camera works on Main and visible Mix2 PGM/PVW.
+- Backward-compatible saved AND/OR assignments, persistent listener assignments and ATEM support.
 - Portable tray launcher, web tallies and local-PC firmware management.
 - Current/V3 and legacy listener selection, configurable WiFi/Hub/name/brightness or legacy INI.
 - Enclosure STL models in `3D-Model/`.
@@ -48,8 +47,8 @@ not install new programs; use full reinstall for this upgrade.
 3D-Model/                         enclosure STL files
 config/wifi-tally.sample.json      clean configuration template
 docs/                             current build and stability reports
-release/README_v1.5.10.md           current release notes
-release/v1.5.10/                   local runtime (not committed)
+release/README_v1.5.12.md           current release notes
+release/v1.5.12/                   local runtime (not committed)
 scripts/                          listener build and release packaging
 source/ESP8266_vTally_Listener/    current/V3 Arduino source and tests
 source/Legacy_NodeMCU_Listener/    maintained Lua source and tests
@@ -63,10 +62,10 @@ previous GitHub releases remain available for recovery.
 
 ## Build and Validation
 
-See [build instructions](docs/BUILD_v1.5.10.md),
-[OBS stability review](docs/OBS_STABILITY_REVIEW_v1.5.10.md) and
-[listener stability review](docs/LISTENER_STABILITY_REVIEW_v1.5.10.md).
-Hub: 250 tests passed, 1 existing skip; packaged runtime: 5 smoke checks passed.
+See [build instructions](docs/BUILD_v1.5.12.md),
+[OBS/vMix stability review](docs/OBS_STABILITY_REVIEW_v1.5.12.md) and
+[listener stability review](docs/LISTENER_STABILITY_REVIEW_v1.5.12.md).
+Hub: 259 tests passed, 1 existing skip, including real OBS WebSocket and mocked vMix TCP transport.
 Arduino source/hardware mock: 32 assertions; legacy source and compiled programs:
 89 assertions each. Firmware and ZIP checksums validated.
 Physical boards and long-running live broadcasts still require field testing.

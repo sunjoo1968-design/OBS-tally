@@ -8,13 +8,19 @@ const requestTimeoutMs = 5000
 const connectTimeoutMs = 8000
 const heartbeatMs = 5000
 const obsSourceChannelPrefix = 'obs-source:'
+const obsSceneSourceChannelPrefix = 'obs-scene-source:'
 type SourceCategory = 'group' | 'source'
+type SceneSourceSnapshot = { all: string[], visible: string[] }
 class StaleObsRequest extends Error {}
+
+const sceneSourceChannelId = (sceneName: string, sourceName: string) =>
+    `${obsSceneSourceChannelPrefix}${encodeURIComponent(sceneName)}:${encodeURIComponent(sourceName)}`
 
 class ObsConnector implements Connector {
     configuration: ObsConfiguration
     communicator: MixerCommunicator
     visibleSourcesByScene: {[sceneName: string]: string[]} = Object.create(null)
+    selectableSourcesByScene: {[sceneName: string]: string[]} = Object.create(null)
     selectableSources: string[] = []
     selectableSourceCategories: {[sourceName: string]: SourceCategory} = Object.create(null)
     reconnectTimeout: NodeJS.Timeout | null = null
@@ -195,6 +201,7 @@ class ObsConnector implements Connector {
         this.programScenes = []
         this.previewScenes = []
         this.visibleSourcesByScene = Object.create(null)
+        this.selectableSourcesByScene = Object.create(null)
         this.selectableSources = []
         this.selectableSourceCategories = Object.create(null)
         this.communicator.notifyProgramPreviewChanged(null, null)
@@ -320,10 +327,11 @@ class ObsConnector implements Connector {
         const sources = new Set<string>()
         const categories: {[name: string]: SourceCategory} = Object.create(null)
         const visible: {[name: string]: string[]} = Object.create(null)
+        const selectable: {[name: string]: string[]} = Object.create(null)
         const cache = new Map<string, any[]>()
         // Query each scene/group only once per refresh, sequentially to bound OBS load.
-        const collect = async (name: string, group: boolean, path: Set<string>): Promise<string[]> => {
-            if (path.has(name)) return []
+        const collect = async (name: string, group: boolean, path: Set<string>): Promise<SceneSourceSnapshot> => {
+            if (path.has(name)) return {all: [], visible: []}
             if (path.size >= 64) throw new Error('OBS nested scene depth exceeds 64.')
             const key = `${group}:${name}`
             let items = cache.get(key)
@@ -332,7 +340,8 @@ class ObsConnector implements Connector {
                 cache.set(key, items)
             }
             const nextPath = new Set(path).add(name)
-            const result: string[] = []
+            const all: string[] = []
+            const visible: string[] = []
             for (const item of items) {
                 const source = String(item.sourceName || '')
                 if (!source) continue
@@ -340,26 +349,41 @@ class ObsConnector implements Connector {
                 const nested = isGroup || item.sourceType === 'OBS_SOURCE_TYPE_SCENE' || item.sourceKind === 'scene'
                 sources.add(source)
                 categories[source] = isGroup ? 'group' : 'source'
-                const children = nested ? await collect(source, isGroup, nextPath) : []
+                const children = nested ? await collect(source, isGroup, nextPath) : {all: [], visible: []}
+                all.push(source, ...children.all)
                 if (item.sceneItemEnabled === false) continue
-                result.push(`${obsSourceChannelPrefix}${source}`)
-                if (nested) result.push(source, ...children)
+                visible.push(`${obsSourceChannelPrefix}${source}`)
+                if (nested) visible.push(source, ...children.visible)
             }
-            return Array.from(new Set(result))
+            return {
+                all: Array.from(new Set(all)),
+                visible: Array.from(new Set(visible)),
+            }
         }
-        for (const name of names) visible[name] = await collect(name, false, new Set())
+        for (const name of names) {
+            const snapshot = await collect(name, false, new Set())
+            selectable[name] = snapshot.all
+            visible[name] = snapshot.visible
+        }
         if (!this.canRequest(client, epoch) || sourceRevision !== this.sourceRevision) return
         // Publish a complete snapshot; never erase the cache while reads are in flight.
         this.visibleSourcesByScene = visible
+        this.selectableSourcesByScene = selectable
         this.selectableSources = Array.from(sources).sort((a, b) => a.localeCompare(b))
         this.selectableSourceCategories = categories
         this.sceneFailures = 0
         this.communicator.notifyChannels([
-            ...names.map(name => new Channel(name, `Scene: ${name}`, 'scene')),
-            ...this.selectableSources.filter(name => !names.includes(name)).map(name => {
-                const category = categories[name]
-                return new Channel(`${obsSourceChannelPrefix}${name}`, `${category === 'group' ? 'Group' : 'Source'}: ${name}`, category)
-            }),
+            ...names.flatMap(sceneName => [
+                new Channel(sceneName, 'Entire scene', 'scene', sceneName, sceneName, 'scene'),
+                ...selectable[sceneName].map(sourceName => new Channel(
+                    sceneSourceChannelId(sceneName, sourceName),
+                    sourceName,
+                    categories[sourceName],
+                    sceneName,
+                    sceneName,
+                    'scene',
+                )),
+            ]),
         ])
         if (revision === this.programRevision && data.currentProgramSceneName) this.programScenes = [data.currentProgramSceneName]
         this.reconnectDelay = 1000
@@ -368,7 +392,14 @@ class ObsConnector implements Connector {
 
     private notifyChanged() {
         if (!this.connected || this.collectionChanging || this.stopped) return
-        const expand = (scenes: string[]) => Array.from(new Set(scenes.flatMap(scene => [scene, ...(this.visibleSourcesByScene[scene] || [])])))
+        const expand = (scenes: string[]) => Array.from(new Set(scenes.flatMap(scene => {
+            const visible = this.visibleSourcesByScene[scene] || []
+            const contextual = visible
+                .filter(channelId => channelId.startsWith(obsSourceChannelPrefix))
+                .map(channelId => sceneSourceChannelId(scene, channelId.slice(obsSourceChannelPrefix.length)))
+            // Legacy global source IDs stay active for existing saved configurations.
+            return [scene, ...visible, ...contextual]
+        })))
         const programs = expand(this.programScenes)
         const mode = this.configuration.getLiveMode()
         const previewOnly = mode === 'stream' ? !this.isStreaming : mode === 'record' ? !this.isRecording

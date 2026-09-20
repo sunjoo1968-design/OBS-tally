@@ -45,5 +45,5 @@ It compares compiler compatibility with existing payloads, compiles with `-s`,
 executes tests against `.lc`, validates images and updates `source/hub/firmware`.
 It never flashes boards. Standard Lua 5.1 can run `tests/regression.lua` on source.
 
-See [build guide](../../docs/BUILD_v1.5.10.md) and
-[stability review](../../docs/LISTENER_STABILITY_REVIEW_v1.5.10.md).
+See [build guide](../../docs/BUILD_v1.5.12.md) and
+[stability review](../../docs/LISTENER_STABILITY_REVIEW_v1.5.12.md).

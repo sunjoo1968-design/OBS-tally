@@ -79,7 +79,14 @@ describe('OBS v5 broadcast stability', () => {
         const mask = first.connect.mock.calls[0][2].eventSubscriptions
         expect(mask & EventSubscription.Config).toBeTruthy()
         expect(mask & EventSubscription.SceneItems).toBeTruthy()
-        expect(tally()).toEqual([['A', 'obs-source:Cam1'], ['B', 'obs-source:Cam2']])
+        expect(tally()).toEqual([
+            ['A', 'obs-source:Cam1', 'obs-scene-source:A:Cam1'],
+            ['B', 'obs-source:Cam2', 'obs-scene-source:B:Cam2'],
+        ])
+        const channels = communicator.notifyChannels.mock.calls.slice(-1)[0][0]
+        expect(channels.find(channel => channel.id === 'obs-scene-source:A:Cam1')).toMatchObject({
+            name: 'Cam1', contextId: 'A', contextName: 'A', contextType: 'scene',
+        })
         expect(connector.isConnected()).toBe(true)
     })
 
@@ -153,7 +160,7 @@ describe('OBS v5 broadcast stability', () => {
             : type === 'GetSceneItemList' ? {sceneItems: [sceneItem('NewCam')]} : {studioModeEnabled: false})
         first.emit('CurrentSceneCollectionChanged', {})
         await flush(); await advance(0)
-        expect(tally()).toEqual([['NEW', 'obs-source:NewCam'], []])
+        expect(tally()).toEqual([['NEW', 'obs-source:NewCam', 'obs-scene-source:NEW:NewCam'], []])
     })
 
     test('an event burst produces one refresh without blanking the last good snapshot', async () => {
@@ -192,6 +199,7 @@ describe('OBS v5 broadcast stability', () => {
         expect(tally()[0]).toContain('obs-source:Camera')
         expect(tally()[0]).not.toContain('obs-source:HiddenCam')
         expect(connector.selectableSources).toContain('HiddenCam')
+        expect(connector.selectableSourcesByScene.A).toContain('HiddenCam')
         expect(connector.selectableSourceCategories.Lights).toBe('group')
     })
 
@@ -208,7 +216,10 @@ describe('OBS v5 broadcast stability', () => {
         })
         await start()
         expect(maximum).toBe(1)
-        expect(tally()[0]).toEqual(['A', 'obs-source:B', 'B', 'obs-source:A'])
+        expect(tally()[0]).toEqual([
+            'A', 'obs-source:B', 'B', 'obs-source:A',
+            'obs-scene-source:A:B', 'obs-scene-source:A:A',
+        ])
     })
 
     test('new program events win over a delayed scene list and heartbeat', async () => {
@@ -240,7 +251,7 @@ describe('OBS v5 broadcast stability', () => {
         first.emit('RecordStateChanged', {outputActive: true, outputState: 'OBS_WEBSOCKET_OUTPUT_STARTED'})
         expect(tally()[0]).toContain('A')
         first.emit('RecordStateChanged', {outputActive: true, outputState: 'OBS_WEBSOCKET_OUTPUT_PAUSED'})
-        expect(tally()).toEqual([[], ['A', 'obs-source:Cam1']])
+        expect(tally()).toEqual([[], ['A', 'obs-source:Cam1', 'obs-scene-source:A:Cam1']])
         first.emit('RecordStateChanged', {outputActive: true, outputState: 'OBS_WEBSOCKET_OUTPUT_RESUMED'})
         expect(tally()[0]).toContain('A')
     })
@@ -280,7 +291,9 @@ describe('OBS v5 broadcast stability', () => {
             ? Promise.resolve({scenes: [{sceneName: '__proto__'}], currentProgramSceneName: '__proto__'})
             : type === 'GetSceneItemList' ? Promise.resolve({sceneItems: [sceneItem('constructor')]}) : original(type, data))
         await start()
-        expect(tally()[0]).toEqual(['__proto__', 'obs-source:constructor'])
+        expect(tally()[0]).toEqual([
+            '__proto__', 'obs-source:constructor', 'obs-scene-source:__proto__:constructor',
+        ])
         expect(connector.selectableSourceCategories.constructor).toBe('source')
     })
 })

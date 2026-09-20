@@ -32,7 +32,7 @@ async function main() {
     const configFile = path.join(temporary, 'wifi-tally.json')
     const server = new WebSocket.Server({host: '127.0.0.1', port: 0})
     await new Promise(resolve => server.once('listening', resolve))
-    let child, browserSocket, obsSocket, state, tallyState, log = ''
+    let child, browserSocket, obsSocket, state, tallyState, webCommand, log = ''
     let scene = 'Main', enabled = true, connections = 0
     const requests = []
     const send = (socket, message) => socket.send(socket.protocol === 'obswebsocket.msgpack' ? encode(message) : JSON.stringify(message))
@@ -60,7 +60,7 @@ async function main() {
     const url = `http://127.0.0.1:${httpPort}`
     fs.writeFileSync(configFile, JSON.stringify({
         mixer: 'obs', obs: {ip: '127.0.0.1', port: obsPort, liveMode: 'always'},
-        tallies: [{name: 'SmokeCam', type: 'web', channelIds: ['obs-source:Camera'], channelMatchMode: 'or'}],
+        tallies: [{name: 'SmokeCam', type: 'web', channelIds: ['obs-scene-source:Camera-01:Camera'], channelMatchMode: 'or'}],
     }))
     async function stop() {
         if (browserSocket) { browserSocket.close(); browserSocket = null }
@@ -71,7 +71,7 @@ async function main() {
         child = null
     }
     async function start() {
-        state = null; tallyState = null
+        state = null; tallyState = null; webCommand = null
         child = spawn(executable, ['--env=production'], {
             cwd: workingDirectory, windowsHide: true,
             env: {...process.env, CONFIG_FILE: configFile, PORT: String(httpPort), VTALLY_NO_BROWSER: 'true'},
@@ -85,10 +85,13 @@ async function main() {
         if (!browserSocket.connected) { browserSocket.close(); browserSocket = io(url, {transports: ['websocket'], reconnection: false}) }
         browserSocket.on('program.state', data => { state = data })
         browserSocket.on('tally.state', data => { tallyState = data })
+        browserSocket.on('webTally.state', data => { webCommand = data.command })
         await until(() => browserSocket.connected)
         browserSocket.emit('events.program.subscribe')
         browserSocket.emit('events.tally.subscribe')
+        browserSocket.emit('events.webTally.subscribe', 'SmokeCam')
         await until(() => state?.programs?.includes('obs-source:Camera'))
+        await until(() => webCommand === 'on-air')
     }
     try {
         await start()
@@ -99,7 +102,7 @@ async function main() {
         assert(firmware.targets.current.firmwareExists && firmware.targets['nodemcu-v3'].firmwareExists)
         assert(firmware.targets['legacy-nodemcu'].programFilesReady)
         assert(!requests.includes('GetRecordStatus') && !requests.includes('GetStreamStatus'))
-        console.log(`PASS: packaged HTTP, frontend version, firmware targets and OBS v5 ${obsSocket.protocol} source tally`)
+        console.log(`PASS: packaged HTTP, frontend version, firmware targets and OBS v5 ${obsSocket.protocol} cross-scene source tally`)
 
         const before = requests.filter(type => type === 'GetSceneList').length
         enabled = false

@@ -33,6 +33,7 @@ class MockCommunicator {
     }
 
     notifyChannels(channels) {
+        this.channels = channels
         this.channelCount = channels.length
         this.channelNames = channels.reduce((names, channel) => {
             names[channel.id] = channel.name
@@ -68,6 +69,8 @@ describe('VmixConnector', () => {
                 xml: '<vmix><version>{version}</version><edition>Trial</edition><inputs><input key="44bcd391-0f5e-433f-8a45-d5960a973a75" number="1" type="Blank" title="Blank" shortTitle="Blank" state="Paused" position="0" duration="0" loop="False">Blank</input><input key="5c6147a9-398b-4013-969f-6b372b0be254" number="2" type="Blank" title="Blank" shortTitle="Blank" state="Paused" position="0" duration="0" loop="False">Blank</input></inputs><overlays><overlay number="1" /><overlay number="2" /><overlay number="3" /><overlay number="4" /><overlay number="5" /><overlay number="6" /></overlays><preview>1</preview><active>1</active><fadeToBlack>False</fadeToBlack><transitions><transition number="1" effect="VerticalSlide" duration="500" /><transition number="2" effect="Merge" duration="1000" /><transition number="3" effect="Wipe" duration="1000" /><transition number="4" effect="CubeZoom" duration="1000" /></transitions><recording>False</recording><external>False</external><streaming>False</streaming><playList>False</playList><multiCorder>False</multiCorder><fullscreen>False</fullscreen><audio><master volume="100" muted="False" meterF1="0" meterF2="0" headphonesVolume="100" /></audio></vmix>',
                 connectionCount: 0,
                 clients: [],
+                xmlRequests: 0,
+                dropXml: false,
             }
             const server = Server((sck) => {
                 global.vMixServerConfig.connectionCount++
@@ -83,6 +86,8 @@ describe('VmixConnector', () => {
                     data.toString().replace(/[\r\n]*$/, "").split("\r\n").forEach(command => {
                         console.debug(`< ${command}`)
                         if(command === "XML") {
+                            global.vMixServerConfig.xmlRequests++
+                            if (global.vMixServerConfig.dropXml) return
                             const response = global.vMixServerConfig.xml.replace("{version}", global.vMixServerConfig.version)
                             sck.write(Buffer.from(`'XML ${response.length}\r\n${response}\r\n`))
                         } else if(command === "SUBSCRIBE TALLY") {
@@ -174,14 +179,41 @@ describe('VmixConnector', () => {
                 await vmix.disconnect()
             }
         })
+        test('coalesces XML polling while the previous response is pending', async () => {
+            const server = global.vMixServerConfig
+            server.dropXml = true
+            const [vmix, communicator] = createVmixCommunicator(server.serverIp, server.serverPort)
+            try {
+                vmix.connect()
+                await waitUntil(() => communicator.isConnected === true)
+                await new Promise(resolve => setTimeout(resolve, 800))
+                expect(server.xmlRequests).toBe(1)
+            } finally {
+                await vmix.disconnect()
+            }
+        })
+        test('reconnects and clears stale tally when an XML response times out', async () => {
+            const server = global.vMixServerConfig
+            server.dropXml = true
+            const [vmix, communicator] = createVmixCommunicator(server.serverIp, server.serverPort)
+            vmix.xmlResponseTimeoutMs = 100
+            try {
+                vmix.connect()
+                await waitUntil(() => server.connectionCount >= 2)
+                expect(communicator.programs).toBeNull()
+                expect(communicator.previews).toBeNull()
+            } finally {
+                await vmix.disconnect()
+            }
+        })
         test('parses TALLY OK command', async () => {
             const server = global.vMixServerConfig
             server.tallies = "012"
             const [vmix, communicator] = createVmixCommunicator(server.serverIp, server.serverPort)
             try {
                 vmix.connect()
-                await waitUntil(() => JSON.stringify(communicator.programs) === JSON.stringify(["2"])).then(() => {
-                    expect(communicator.programs).toEqual(["2"])
+                await waitUntil(() => communicator.programs && communicator.programs.includes("vmix-source:2")).then(() => {
+                    expect(communicator.programs).toEqual(["2", "vmix-source:2"])
                     expect(communicator.previews).toEqual(["3"])
                 })
             } finally {
@@ -195,8 +227,8 @@ describe('VmixConnector', () => {
 
             try {
                 vmix.connect()
-                await waitUntil(() => JSON.stringify(communicator.programs) === JSON.stringify(["2", "5"])).then(() => {
-                    expect(communicator.programs).toEqual(["2", "5"])
+                await waitUntil(() => communicator.programs && communicator.programs.includes("vmix-source:2")).then(() => {
+                    expect(communicator.programs).toEqual(["2", "5", "vmix-source:2"])
                     expect(communicator.previews).toEqual(["3", "4"])
                 })
             } finally {
@@ -211,7 +243,11 @@ describe('VmixConnector', () => {
                 vmix.connect()
                 await waitUntil(() => communicator.channelCount !== undefined).then(() => {
                     expect(communicator.channelCount).toEqual(3)
-                    expect(communicator.channelNames).toEqual({1: "Foobar", 2: "Tolle rote Farbe", 3: "Colour Bars"})
+                    expect(communicator.channelNames).toEqual({
+                        "vmix-source:1": "Foobar",
+                        "vmix-source:2": "Tolle rote Farbe",
+                        "vmix-source:3": "Colour Bars",
+                    })
                 })
             } finally {
                 await vmix.disconnect()
@@ -223,11 +259,17 @@ describe('VmixConnector', () => {
             const [vmix, communicator] = createVmixCommunicator(server.serverIp, server.serverPort)
             try {
                 vmix.connect()
-                await waitUntil(() => communicator.channelNames && communicator.channelNames[5] === 'Cam5')
-                expect(communicator.channelNames[1]).toBe('Cam1')
-                expect(communicator.channelNames[5]).toBe('Cam5')
-                expect(communicator.channelNames[8]).toBe('Mix2')
+                await waitUntil(() => communicator.channelNames && communicator.channelNames['vmix-source:5'] === 'Cam5')
+                expect(communicator.channelNames['vmix-source:1']).toBe('Cam1')
+                expect(communicator.channelNames['vmix-source:5']).toBe('Cam5')
+                expect(communicator.channelNames[8]).toBeUndefined()
                 expect(communicator.channelNames[2]).toBeUndefined()
+                expect(communicator.channels.find(channel => channel.id === 'vmix-source:5')).toMatchObject({
+                    contextId: 'vmix-output:main', contextName: 'Main', contextType: 'mix',
+                })
+                expect(communicator.channels.find(channel => channel.id === 'vmix-mix-source:8:5')).toMatchObject({
+                    name: 'Cam5', contextId: 'vmix-output:mix:8', contextName: 'Mix2', contextType: 'mix',
+                })
             } finally {
                 await vmix.disconnect()
             }
@@ -271,8 +313,10 @@ describe('VmixConnector', () => {
                 await waitUntil(() => communicator.programs && communicator.programs.includes("vmix-mix-source:4:1")).then(() => {
                     expect(communicator.programs).toContain("vmix-mix-source:4:1")
                     expect(communicator.programs).toContain("vmix-mix-source:4:Cam1")
+                    expect(communicator.programs).toContain("vmix-source:1")
                     expect(communicator.previews).toContain("vmix-mix-source:4:2")
                     expect(communicator.previews).toContain("vmix-mix-source:4:Cam2")
+                    expect(communicator.previews).toContain("vmix-source:2")
                 })
             } finally {
                 await vmix.disconnect()
