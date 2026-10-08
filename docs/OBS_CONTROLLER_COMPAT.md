@@ -1,6 +1,10 @@
 # wifi-tally OBS 호환 개발판
 
-제작자 **SunjooAn** · 버전 **1.6.0-obs.3** · 2026-10-08
+제작자 **SunjooAn** · 버전 **1.6.0-obs.4** · 2026-10-08
+
+## obs.4 Hybrid ME1 소스 복제 수정
+
+Hybrid private PGM의 원본 UUID로 카메라 장면과 하위 소스를 기존 배정에 대응합니다. 표시 여부는 복제본에서 읽어 Preview 변경과 분리합니다. CUT 이전 경로 잔존도 보완했습니다. 기존 obs.3 허브와 호환되며 OBS 브리지 DLL만 교체합니다. 자세한 설치 안내는 [OBS_HYBRID_TALLY_FIX.md](OBS_HYBRID_TALLY_FIX.md)를 참고하세요. 리스너·UDP·vMix·ATEM 및 Hybrid 파일은 유지합니다.
 
 ## obs.3 종료 크래시 수정
 

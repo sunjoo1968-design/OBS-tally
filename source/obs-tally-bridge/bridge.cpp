@@ -26,7 +26,7 @@ static std::atomic<bool> stopping{false};
 static bool frontendExitSeen = false;
 
 struct Graph {
-    struct Edge { Ref child; bool visible; };
+    struct Edge { Ref child; bool visible; int64_t itemId; };
     std::unordered_map<obs_source_t *, std::vector<Edge>> cache;
     std::set<std::string> publicScenes;
     std::unordered_map<obs_source_t *, std::string> rootAliases;
@@ -46,6 +46,63 @@ struct Graph {
                 for (const auto &edge : children(node)) if (edge.visible) self(self, edge.child.get());
         };
         walk(walk, root);
+        registerHybridAliases(root);
+    }
+    // Hybrid marks the copied camera scene/view with its exact original UUID.
+    // Alias identities inside that snapshot, but always traverse COPY visibility.
+    // Scene item IDs plus name/type guards avoid aliasing replaced inputs.
+    void registerHybridAliases(obs_source_t *root) {
+        std::unordered_set<obs_source_t *> visited, paired;
+        auto pair = [&](auto &&self, obs_source_t *copy, obs_source_t *original, size_t depth) -> void {
+            if (!copy || !original || copy == original || !paired.insert(copy).second) return;
+            if (depth > 128 || paired.size() > 8192) throw std::runtime_error("Hybrid alias limit exceeded");
+            const char *copyId = obs_source_get_unversioned_id(copy);
+            const char *originalId = obs_source_get_unversioned_id(original);
+            if (!copyId || !originalId || strcmp(copyId, originalId)) return;
+            if (obs_obj_is_private(copy) && !obs_obj_is_private(original))
+                rootAliases[copy] = obs_source_get_name(original);
+            if (!obs_group_or_scene_from_source(copy) || !obs_group_or_scene_from_source(original)) return;
+            std::unordered_map<int64_t, obs_source_t *> originals;
+            std::unordered_map<std::string, obs_source_t *> identities;
+            auto identity = [](obs_source_t *source) {
+                const char *id = obs_source_get_unversioned_id(source);
+                return std::string(obs_source_get_name(source)) + "\x1f" + (id ? id : "");
+            };
+            for (const auto &edge : children(original)) {
+                originals.emplace(edge.itemId, edge.child.get());
+                auto entry = identities.emplace(identity(edge.child.get()), edge.child.get());
+                if (!entry.second && entry.first->second != edge.child.get()) entry.first->second = nullptr;
+            }
+            for (const auto &edge : children(copy)) {
+                auto found = originals.find(edge.itemId);
+                obs_source_t *source = found == originals.end() ? nullptr : found->second;
+                const auto key = identity(edge.child.get());
+                // OBS creates new scene-item IDs for private duplicates. Fallback
+                // is limited to a unique name/type INSIDE the paired original.
+                if (!source || identity(source) != key) {
+                    auto match = identities.find(key);
+                    source = match == identities.end() ? nullptr : match->second;
+                }
+                if (!source) continue;
+                self(self, edge.child.get(), source, depth + 1);
+            }
+        };
+        auto walk = [&](auto &&self, obs_source_t *node, size_t depth) -> void {
+            if (!node || !visited.insert(node).second) return;
+            if (depth > 128 || visited.size() > 8192) throw std::runtime_error("Hybrid path limit exceeded");
+            const char *id = obs_source_get_unversioned_id(node);
+            if (id && !strcmp(id, "camera_mix_hybrid_output") && obs_obj_is_private(node)) {
+                for (const auto &edge : children(node)) if (edge.visible) {
+                    Data meta(obs_source_get_private_settings(edge.child.get()), obs_data_release);
+                    const char *uuid = obs_data_get_string(meta.get(), "camera_mix_hybrid_original_uuid");
+                    if (!uuid || !*uuid || strlen(uuid) > 64) continue;
+                    Ref original(obs_get_source_by_uuid(uuid), obs_source_release);
+                    if (original) pair(pair, edge.child.get(), original.get(), 0);
+                }
+            }
+            for (const auto &edge : children(node)) if (edge.visible) self(self, edge.child.get(), depth + 1);
+        };
+        walk(walk, root, 0);
     }
     std::string publicName(obs_source_t *source) const {
         auto alias = rootAliases.find(source);
@@ -72,17 +129,18 @@ struct Graph {
         auto &edges = entry.first->second;
         if (!entry.second || !source) return edges;
         if (cache.size() > 8192) throw std::runtime_error("Node limit exceeded");
-        auto append = [&](obs_source_t *child, bool visible) {
+        auto append = [&](obs_source_t *child, bool visible, int64_t itemId = -1) {
             Ref ref(obs_source_get_ref(child), obs_source_release);
-            if (ref) edges.push_back({std::move(ref), visible});
+            if (ref) edges.push_back({std::move(ref), visible, itemId});
         };
         if (auto *scene = obs_group_or_scene_from_source(source)) {
             obs_scene_enum_items(scene, [](obs_scene_t *, obs_sceneitem_t *item, void *p) {
                 auto &add = *static_cast<decltype(append) *>(p);
-                add(obs_sceneitem_get_source(item), obs_sceneitem_visible(item)); return true;
+                add(obs_sceneitem_get_source(item), obs_sceneitem_visible(item), obs_sceneitem_get_id(item)); return true;
             }, &append);
         } else {
             const char *id = obs_source_get_unversioned_id(source);
+            const bool cut = obs_source_get_type(source) == OBS_SOURCE_TYPE_TRANSITION && id && !strcmp(id, "cut_transition");
             const bool fade = obs_source_get_type(source) == OBS_SOURCE_TYPE_TRANSITION && id && !strcmp(id, "fade_transition");
             float time = 0.5f;
             auto active = [&](obs_source_t *child) {
@@ -94,6 +152,10 @@ struct Graph {
                 (*static_cast<decltype(active) *>(p))(child);
             }, &active);
             if (fade && edges.size() == 2) { edges[0].visible = time < 1.0f; edges[1].visible = time > 0.0f; }
+            if (cut) {
+                Ref target(obs_transition_get_active_source(source), obs_source_release);
+                if (target) for (auto &edge : edges) edge.visible = edge.child.get() == target.get();
+            }
         }
         return edges;
     }
