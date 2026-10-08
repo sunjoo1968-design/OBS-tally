@@ -86,6 +86,19 @@ try:
     for index,active,inactive in ((0,'cam arbitrary 01','right camera'),(1,'right camera','cam arbitrary 01')):
         api('obs_source_media_set_time',None,P,C.c_longlong)(switcher,index*1000); time.sleep(.15)
         path=visible(switcher); assert active in path and inactive not in path, path
+    # OBS Studio private PGM copy keeps its original scene/channel identity.
+    duplicate=api('obs_scene_duplicate',P,P,C.c_char_p,C.c_int)
+    clone=duplicate(camera_scenes[0],b'Camera scene arbitrary 0',2); private.append(clone)
+    assert 'Camera scene arbitrary 0' in visible(source_of(clone)), 'studio private PGM root lost'
+    # Preview edits do not rewrite the frozen PGM copy.
+    api('obs_sceneitem_set_visible',None,P,C.c_bool)(api('obs_scene_find_source',P,P,C.c_char_p)(camera_scenes[0],b'cam arbitrary 01'),False)
+    assert 'cam arbitrary 01' in visible(source_of(clone))
+    assert 'cam arbitrary 01' not in visible(source_of(camera_scenes[0]))
+    # Do not promote internal view scenes when a public name happens to match.
+    collision=scene_create(b'private camera view 0'); scenes.append(collision)
+    set_target(fade,source_of(views[0]))
+    assert 'private camera view 0' not in visible(source_of(outer))
+    set_target(fade,source_of(views[1]))
     for _ in range(100): visible(source_of(outer))
     # OBS allocation count should return to the same warmed baseline after each query.
     count=api('bnum_allocs',C.c_longlong)

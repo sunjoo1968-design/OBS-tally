@@ -1,5 +1,5 @@
 export type NativeScene = {name: string, all: string[], visible: string[]}
-export type NativeSnapshot = {collection: string, scenes: NativeScene[], programScenes: string[], previewScenes: string[]}
+export type NativeSnapshot = {collection: string, scenes: NativeScene[], programScenes: string[], previewScenes: string[], programViews?: NativeScene[], previewViews?: NativeScene[]}
 export function parseNativeSnapshot(value: any): NativeSnapshot {
     if (!value || value.protocol !== 1 || value.ready !== true || typeof value.collection !== 'string') throw new Error('OBS Tally Bridge is unavailable')
     const names = (items: any, limit: number): string[] => {
@@ -20,5 +20,17 @@ export function parseNativeSnapshot(value: any): NativeSnapshot {
     })
     const programScenes = names(value.programScenes, 512), previewScenes = names(value.previewScenes, 512)
     if ([...programScenes, ...previewScenes].some(name => !sceneNames.has(name))) throw new Error('Unknown native tally root')
-    return {collection: value.collection, scenes, programScenes, previewScenes}
+    const views = (items: any): NativeScene[] | undefined => {
+        if (items === undefined) return undefined // compatible with obs.1 bridge
+        if (!Array.isArray(items) || items.length > 512) throw new Error('Invalid bus views')
+        const used = new Set<string>()
+        return items.map(item => {
+            const name = names([item], 1)[0]
+            if (!sceneNames.has(name) || used.has(name)) throw new Error('Invalid bus view root')
+            used.add(name)
+            return {name, all: [], visible: names(item.visible, 8192)}
+        })
+    }
+    const programViews = views(value.programViews), previewViews = views(value.previewViews)
+    return {collection: value.collection, scenes, programScenes, previewScenes, programViews, previewViews}
 }

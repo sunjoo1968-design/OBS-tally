@@ -13,6 +13,7 @@
 #include <vector>
 
 OBS_DECLARE_MODULE()
+MODULE_EXPORT const char *obs_module_version() { return TALLY_VERSION; }
 MODULE_EXPORT const char *obs_module_name() { return "OBS Tally Bridge " TALLY_VERSION " · SunjooAn"; }
 MODULE_EXPORT const char *obs_module_description() { return "Actual visible-source tally · SunjooAn · " TALLY_VERSION; }
 MODULE_EXPORT const char *obs_module_author() { return "SunjooAn"; }
@@ -26,6 +27,44 @@ struct Graph {
     struct Edge { Ref child; bool visible; };
     std::unordered_map<obs_source_t *, std::vector<Edge>> cache;
     std::set<std::string> publicScenes;
+    std::unordered_map<obs_source_t *, std::string> rootAliases;
+    // Only the outer transition's scene endpoints can be studio scene copies.
+    // Private Camera MIX view scenes are not aliased merely by matching a name.
+    void registerRootAliases(obs_source_t *root) {
+        std::unordered_set<obs_source_t *> visited;
+        auto walk = [&](auto &&self, obs_source_t *node) -> void {
+            if (!node || !visited.insert(node).second) return;
+            if (visited.size() > 8192) throw std::runtime_error("Root limit exceeded");
+            if (obs_source_is_scene(node)) {
+                const std::string name = obs_source_get_name(node);
+                if (obs_obj_is_private(node) && publicScenes.count(name)) rootAliases[node] = name;
+                return;
+            }
+            if (obs_source_get_type(node) == OBS_SOURCE_TYPE_TRANSITION)
+                for (const auto &edge : children(node)) if (edge.visible) self(self, edge.child.get());
+        };
+        walk(walk, root);
+    }
+    std::string publicName(obs_source_t *source) const {
+        auto alias = rootAliases.find(source);
+        if (alias != rootAliases.end()) return alias->second;
+        return obs_obj_is_private(source) ? "" : obs_source_get_name(source);
+    }
+    std::unordered_map<std::string, std::set<std::string>> busViews(obs_source_t *root) {
+        std::unordered_map<std::string, std::set<std::string>> rows;
+        std::unordered_set<obs_source_t *> visited;
+        auto walk = [&](auto &&self, obs_source_t *node, size_t depth) -> void {
+            if (!node || !visited.insert(node).second) return;
+            if (depth > 128 || visited.size() > 8192) throw std::runtime_error("Bus limit exceeded");
+            const auto name = publicName(node);
+            if (publicScenes.count(name)) {
+                auto path = visible(node); path.erase(name);
+                rows[name].insert(path.begin(), path.end());
+            }
+            for (const auto &edge : children(node)) if (edge.visible) self(self, edge.child.get(), depth + 1);
+        };
+        walk(walk, root, 0); return rows;
+    }
     const std::vector<Edge> &children(obs_source_t *source) {
         auto entry = cache.try_emplace(source);
         auto &edges = entry.first->second;
@@ -62,7 +101,8 @@ struct Graph {
         auto walk = [&](auto &&self, obs_source_t *node, size_t depth) -> void {
             if (!node || !visited.insert(node).second) return;
             if (depth > 128 || visited.size() > 8192) throw std::runtime_error("Path limit exceeded");
-            if (!obs_obj_is_private(node)) result.insert(obs_source_get_name(node));
+            const auto name = publicName(node);
+            if (!name.empty()) result.insert(name);
             for (const auto &edge : children(node)) if (edge.visible) self(self, edge.child.get(), depth + 1);
         };
         walk(walk, root, 0); return result;
@@ -79,7 +119,12 @@ static Array names(const std::set<std::string> &values) {
 // Exported for isolated libobs lifecycle/transition tests; returned data is owned by caller.
 MODULE_EXPORT obs_data_t *tally_bridge_root_snapshot(obs_source_t *root) {
     try {
-        Graph graph; auto visible = names(graph.visible(root));
+        Graph graph;
+        obs_enum_scenes([](void *p, obs_source_t *scene) {
+            static_cast<Graph *>(p)->publicScenes.insert(obs_source_get_name(scene)); return true;
+        }, &graph);
+        graph.registerRootAliases(root);
+        auto visible = names(graph.visible(root));
         auto *data = obs_data_create(); obs_data_set_array(data, "visible", visible.get()); return data;
     } catch (...) { return nullptr; }
 }
@@ -101,6 +146,8 @@ static void snapshotUi(void *param) {
     try {
         Graph graph;
         Array rows(obs_data_array_create(), obs_data_array_release);
+        for (size_t i = 0; i < scenes.list.sources.num; ++i)
+            graph.publicScenes.insert(obs_source_get_name(scenes.list.sources.array[i]));
         for (size_t i = 0; i < scenes.list.sources.num; ++i) {
             auto *root = scenes.list.sources.array[i];
             std::string name = obs_source_get_name(root); graph.publicScenes.insert(name);
@@ -127,7 +174,20 @@ static void snapshotUi(void *param) {
             std::set_intersection(path.begin(), path.end(), graph.publicScenes.begin(), graph.publicScenes.end(), std::inserter(result, result.end()));
             return names(result);
         };
+        graph.registerRootAliases(program.get()); graph.registerRootAliases(preview.get());
+        auto views = [&](obs_source_t *root) {
+            Array result(obs_data_array_create(), obs_data_array_release);
+            for (const auto &entry : graph.busViews(root)) {
+                Data row(obs_data_create(), obs_data_release); auto path = names(entry.second);
+                obs_data_set_string(row.get(), "name", entry.first.c_str());
+                obs_data_set_array(row.get(), "visible", path.get()); obs_data_array_push_back(result.get(), row.get());
+            }
+            return result;
+        };
         auto pgm = roots(program.get()), pvw = roots(preview.get());
+        auto pgmViews = views(program.get()), pvwViews = views(preview.get());
+        obs_data_set_array(response, "programViews", pgmViews.get());
+        obs_data_set_array(response, "previewViews", pvwViews.get());
         obs_data_set_array(response, "scenes", rows.get());
         obs_data_set_array(response, "programScenes", pgm.get()); obs_data_set_array(response, "previewScenes", pvw.get());
         obs_data_set_bool(response, "ready", true);

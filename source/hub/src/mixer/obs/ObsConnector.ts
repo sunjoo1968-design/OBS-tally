@@ -463,18 +463,18 @@ class ObsConnector implements Connector {
             return [scene, ...visible, ...contextual]
         })))
         const native = this.configuration.getNativeTally() ? this.nativeSnapshot : null
-        const nativeExpand = (roots: string[]) => Array.from(new Set(roots.flatMap(root => {
-            const scene = native?.scenes.find(item => item.name === root)
+        const nativeExpand = (roots: string[], views = native?.scenes) => Array.from(new Set(roots.flatMap(root => {
+            const scene = views?.find(item => item.name === root)
             return [root, ...(scene?.visible || []).flatMap(source => [
                 `${obsSourceChannelPrefix}${source}`, sceneSourceChannelId(root, source),
                 ...(native?.scenes.some(item => item.name === source) ? [source] : []),
             ])]
         }))).sort()
-        const programs = native ? nativeExpand(native.programScenes) : expand(this.programScenes)
+        const programs = native ? nativeExpand(native.programScenes, native.programViews || native.scenes) : expand(this.programScenes)
         const mode = this.configuration.getLiveMode()
         const previewOnly = mode === 'stream' ? !this.isStreaming : mode === 'record' ? !this.isRecording
             : mode === 'streamOrRecord' ? !this.isStreaming && !this.isRecording : false
-        this.communicator.notifyProgramPreviewChanged(previewOnly ? [] : programs, previewOnly ? programs : native ? nativeExpand(native.previewScenes) : expand(this.previewScenes))
+        this.communicator.notifyProgramPreviewChanged(previewOnly ? [] : programs, previewOnly ? programs : native ? nativeExpand(native.previewScenes, native.previewViews || native.scenes) : expand(this.previewScenes))
     }
 
     disconnect() {

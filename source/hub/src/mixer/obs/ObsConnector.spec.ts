@@ -338,6 +338,20 @@ describe('opt-in native OBS tally compatibility', () => {
         expect(tally()[0]).not.toContain('obs-source:Cam1') // inactive ME contributes no PGM
         expect(tally()[0]).toContain('obs-source:Cam2')
     })
+    test('studio private PGM uses separate bus view from public preview', async () => {
+        create(); connector.configuration.setNativeTally(true)
+        const original = first.call.getMockImplementation()!
+        const state = {...snapshot(['Cam2']),
+            programViews: [{name: 'A', visible: [n('Cam1')]}],
+            previewViews: [{name: 'B', visible: [n('Cam2')]}]}
+        first.call.mockImplementation((type, data) => type === 'CallVendorRequest'
+            ? Promise.resolve({responseData: state}) : original(type, data))
+        await start(); await advance(0)
+        expect(tally()[0]).toContain('obs-scene-source:A:Cam1')
+        expect(tally()[0]).not.toContain('obs-source:Cam2')
+        expect(tally()[1]).toContain('obs-source:Cam2')
+        await advance(100); expect(tally()[0]).toContain('obs-source:Cam1')
+    })
     test('missing bridge keeps legacy tally and retries slowly', async () => {
         create(); connector.configuration.setNativeTally(true)
         const original = first.call.getMockImplementation()!
