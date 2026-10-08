@@ -41,3 +41,7 @@ source/hub/src/app-version.json
 docs/.pdca-status.json
 .pdca-status.json
 archive/
+
+# Protected local settings and development artifacts
+config/preserved-private-settings/
+.local/
