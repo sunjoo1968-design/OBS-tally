@@ -1,3 +1,4 @@
+import { readObsLinkStatus, ObsLinkStatus } from './ObsLinkStatus'
 import OBSWebSocket, { EventSubscription, OBSRequestTypes, OBSResponseTypes } from 'obs-websocket-js'
 import Channel from '../../domain/Channel'
 import { MixerCommunicator } from '../../lib/MixerCommunicator'
@@ -30,6 +31,14 @@ class ObsConnector implements Connector {
     private nativeTimer: NodeJS.Timeout | null = null
     private nativeSnapshot: NativeSnapshot | null = null
     private nativeStatus = 'disabled'
+    private linkStatusKey = ''
+    private publishLinkStatus(value: ObsLinkStatus) {
+        value = {...value, connected: this.connected}
+        const key = JSON.stringify(value)
+        if (key === this.linkStatusKey) return
+        this.linkStatusKey = key
+        this.communicator.emitter?.emit('obs.link-status', value)
+    }
     private nativeInventory = ''
     private stopped = true
     private collectionChanging = false
@@ -62,6 +71,7 @@ class ObsConnector implements Connector {
         this.stopped = false
         this.nativeStatus = this.configuration.getNativeTally() ? 'waiting' : 'disabled'
         this.communicator.emitter?.emit('obs.native-status', this.nativeStatus)
+        this.publishLinkStatus({state: this.nativeStatus, bridge: '확인 대기', controller: '확인 대기', multiview: '확인 대기'})
         this.startConnection()
     }
 
@@ -164,6 +174,7 @@ class ObsConnector implements Connector {
             if (this.connectTimer) clearTimeout(this.connectTimer)
             this.connectTimer = null
             this.connected = true
+            this.setNativeStatus(this.nativeStatus)
             this.communicator.notifyMixerIsConnected()
             this.scheduleSceneRefresh(0)
             void this.updatePreviewScene(client)
@@ -204,6 +215,7 @@ class ObsConnector implements Connector {
     }
 
     private setNativeStatus(status: string) {
+        if (status !== 'active') this.publishLinkStatus({state: status, bridge: '확인 대기', controller: '확인 대기', multiview: '확인 대기'})
         if (this.nativeStatus === status) return
         this.nativeStatus = status
         this.communicator.emitter?.emit('obs.native-status', status)
@@ -229,6 +241,7 @@ class ObsConnector implements Connector {
                 if (!this.canRequest(client, epoch)) return
                 this.nativeSnapshot = parseNativeSnapshot(response.responseData)
                 this.setNativeStatus('active')
+                this.publishLinkStatus(readObsLinkStatus(response.responseData))
                 const inventory = JSON.stringify(this.nativeSnapshot.scenes.map(scene => [scene.name, scene.all]))
                 if (inventory !== this.nativeInventory) {
                     this.nativeInventory = inventory

@@ -1,4 +1,5 @@
 #include <obs-module.h>
+#include <util/platform.h>
 #include <obs-frontend-api.h>
 #include "vendor/obs-websocket-api.h"
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <vector>
 
 OBS_DECLARE_MODULE()
+MODULE_EXPORT uint32_t sunjoo_obs_link_contract(void) { return 2; }
 MODULE_EXPORT const char *obs_module_version() { return TALLY_VERSION; }
 MODULE_EXPORT const char *obs_module_name() { return "Sunjoo OBS Link Tally " TALLY_VERSION " · SunjooAn"; }
 MODULE_EXPORT const char *obs_module_description() { return "Sunjoo OBS Link Tally actual visible-source tally · SunjooAn · " TALLY_VERSION; }
@@ -87,20 +89,20 @@ struct Graph {
                 self(self, edge.child.get(), source, depth + 1);
             }
         };
-        auto walk = [&](auto &&self, obs_source_t *node, size_t depth) -> void {
+        auto walk = [&](auto &&self, obs_source_t *node, size_t depth, bool snapshotPath = false) -> void {
             if (!node || !visited.insert(node).second) return;
             if (depth > 128 || visited.size() > 8192) throw std::runtime_error("Hybrid path limit exceeded");
             const char *id = obs_source_get_unversioned_id(node);
-            if (id && !strcmp(id, "camera_mix_hybrid_output") && obs_obj_is_private(node)) {
-                for (const auto &edge : children(node)) if (edge.visible) {
-                    Data meta(obs_source_get_private_settings(edge.child.get()), obs_data_release);
-                    const char *uuid = obs_data_get_string(meta.get(), "camera_mix_hybrid_original_uuid");
-                    if (!uuid || !*uuid || strlen(uuid) > 64) continue;
+            snapshotPath = snapshotPath || (id && !strcmp(id, "camera_mix_hybrid_output") && obs_obj_is_private(node));
+            if (snapshotPath && obs_obj_is_private(node)) {
+                Data meta(obs_source_get_private_settings(node), obs_data_release);
+                const char *uuid = obs_data_get_string(meta.get(), "camera_mix_hybrid_original_uuid");
+                if (uuid && *uuid && strlen(uuid) <= 64) {
                     Ref original(obs_get_source_by_uuid(uuid), obs_source_release);
-                    if (original) pair(pair, edge.child.get(), original.get(), 0);
+                    if (original) pair(pair, node, original.get(), 0);
                 }
             }
-            for (const auto &edge : children(node)) if (edge.visible) self(self, edge.child.get(), depth + 1);
+            for (const auto &edge : children(node)) if (edge.visible) self(self, edge.child.get(), depth + 1, snapshotPath);
         };
         walk(walk, root, 0);
     }
@@ -198,12 +200,16 @@ static void snapshotUi(void *param) {
     obs_data_set_string(response, "version", TALLY_VERSION);
     obs_data_set_string(response, "author", "SunjooAn");
     obs_data_set_string(response, "suite", "Sunjoo OBS Link");
+    obs_data_set_int(response, "suite_contract", 2);
+    obs_data_set_bool(response, "ready", false);
+    if (stopping.load(std::memory_order_acquire) || collectionChanging) return;
     for (const char *moduleName : {"camera-mix-hybrid", "obs-multiview-plus"}) {
         auto *module = obs_get_module(moduleName);
         obs_data_set_string(response, moduleName, module ? obs_get_module_name(module) : "");
+        auto contract = module ? reinterpret_cast<uint32_t (*)()>(os_dlsym(obs_get_module_lib(module), "sunjoo_obs_link_contract")) : nullptr;
+        obs_data_set_int(response, (std::string(moduleName) + "_contract").c_str(), contract ? contract() : 0);
     }
-    obs_data_set_bool(response, "ready", false);
-    if (stopping.load(std::memory_order_acquire) || collectionChanging) return;
+
     struct Scenes {
         obs_frontend_source_list list{};
         ~Scenes() { obs_frontend_source_list_free(&list); }

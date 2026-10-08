@@ -46,7 +46,7 @@ async function main() {
             requests.push(d.requestType)
             const names = values => values.map(name => ({name}))
             const responseData = d.requestType === 'CallVendorRequest'
-                ? {responseData: {protocol: 1, ready: true, collection: scene, scenes: [{name: scene,
+                ? {responseData: {protocol: 1, ready: true, version:require('../package.json').version, suite_contract:2, 'camera-mix-hybrid':'Sunjoo OBS Link Controller 0.1.2', 'obs-multiview-plus':'Sunjoo OBS Link Multiview 0.5.4', 'camera-mix-hybrid_contract':2, 'obs-multiview-plus_contract':2, collection: scene, scenes: [{name: scene,
                     all: names(['Camera', 'SecondCamera']), visible: names(enabled ? mixing ? ['Camera', 'SecondCamera'] : ['Camera'] : [])}],
                     programScenes: names([scene]), previewScenes: []}}
                 : d.requestType === 'GetSceneList'
@@ -101,6 +101,24 @@ async function main() {
     }
     try {
         await start()
+        let linkStatus=null
+        browserSocket.on('obs.link-status',data=>{linkStatus=data})
+        browserSocket.emit('events.config.subscribe')
+        browserSocket.emit('events.obs.link-state.request')
+        await until(()=>linkStatus?.state==='active'&&linkStatus?.connected===true)
+        assert(linkStatus.bridge===require('../package.json').version)
+        assert(linkStatus.controller.includes('0.1.2')&&linkStatus.multiview.includes('0.5.4'))
+        assert(linkStatus.compatibility.includes('호환 확인'))
+        const late=io(url,{transports:['websocket'],reconnection:false})
+        try{
+            await until(()=>late.connected)
+            let replay=null;late.on('obs.link-status',data=>{replay=data})
+            late.emit('events.obs.link-state.request')
+            await until(()=>replay?.connected===true)
+            assert(replay.controller===linkStatus.controller&&replay.compatibility===linkStatus.compatibility)
+        }finally{late.close()}
+        console.log('PASS packaged Link health: connected, exact module versions/contracts, late-client replay')
+
         const manifest = await (await fetch(`${url}/asset-manifest.json`)).json()
         const bundle = await (await fetch(`${url}${manifest.files['main.js']}`)).text()
         assert(bundle.includes(require('../package.json').version) && bundle.includes('SunjooAn'), 'Wrong frontend version')

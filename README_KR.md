@@ -1,8 +1,8 @@
 # Sunjoo OBS Link Tally
 
-제작자 **SunjooAn** · 버전 **1.6.0-obs.5** · Windows x64
+제작자 **SunjooAn** · 버전 **1.6.0-obs.6** · Windows x64
 
-OBS·vMix·ATEM 무선 탈리 허브입니다. 저장소와 릴리스는 **비공개**로 유지합니다. Controller 0.1.1 / Multiview 0.5.3과 OBS 소스 복제 PGM·PVW 연동을 검증했습니다.
+OBS·vMix·ATEM 무선 탈리 허브입니다. 저장소와 릴리스는 **비공개**로 유지합니다. Controller 0.1.2 / Multiview 0.5.4과 OBS 소스 복제 PGM·PVW 연동을 검증했습니다.
 
 ## 설치와 실행
 1. 기존 wifi-tally.json과 트레이 옵션을 백업하고 방송이 없는 시간에 사용자가 기존 허브·OBS를 종료합니다.

@@ -29,6 +29,7 @@ export interface EventHandlersDataMap {
     'mixer.connected': () => void
     'mixer.disconnected': () => void
     'obs.native-status': (status: string) => void
+    'obs.link-status': (status: import('../mixer/obs/ObsLinkStatus').ObsLinkStatus) => void
     'program.changed': (data: {programs: ChannelList, previews: ChannelList}) => void
     'tally.created': (t: Tally) => void
     'tally.changed': (t: Tally|undefined) => void

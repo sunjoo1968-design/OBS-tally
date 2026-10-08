@@ -19,6 +19,7 @@ export interface ServerSentEvents {
     'webTally.invalid': (tallyName: string) => void
 
     'obs.native-status': (status: string) => void
+    'obs.link-status': (status: import('../mixer/obs/ObsLinkStatus').ObsLinkStatus) => void
     'mixer.state': (data: {isConnected: boolean}) => void
     'program.state': (data: {programs: ChannelList, previews: ChannelList}) => void
     'channel.state': (data: {channels: ChannelSaveObject[]}) => void
@@ -38,6 +39,7 @@ export interface ClientSentEvents {
     'events.program.subscribe': () => void
     'events.program.unsubscribe': () => void
     'events.config.subscribe': () => void
+    'events.obs.link-state.request': () => void
     'events.config.unsubscribe': () => void
     'events.tally.subscribe': () => void
     'events.tally.unsubscribe': () => void

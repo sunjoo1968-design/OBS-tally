@@ -1,3 +1,5 @@
+import { ObsLinkStatus } from '../ObsLinkStatus'
+import { APP_VERSION } from '../../../appMetadata'
 import React, { useEffect, useMemo, useState } from 'react'
 import { Checkbox, FormControlLabel, Typography } from '@material-ui/core'
 import MixerSettingsWrapper from '../../../components/config/MixerSettingsWrapper'
@@ -25,10 +27,22 @@ function ObsSettings(props: ObsSettingsProps) {
     const [liveMode, setLiveMode] = useState<ObsConfigurationLiveMode|null>(null)
     const [nativeTally, setNativeTally] = useState(false)
     const [nativeStatus, setNativeStatus] = useState('waiting')
+    const [linkStatus, setLinkStatus] = useState<ObsLinkStatus|null>(null)
     useEffect(() => {
         socket.on('obs.native-status', setNativeStatus)
-        return () => { socket.off('obs.native-status', setNativeStatus) }
+        socket.on('obs.link-status', setLinkStatus)
+        const disconnected = () => { setLinkStatus(null); setNativeStatus('waiting') }
+        const statusSocket = socket as typeof socket & {off(event: 'disconnect', callback: () => void): void}
+        statusSocket.on('disconnect', disconnected)
+        socket.emit('events.obs.link-state.request')
+        return () => {
+            socket.off('obs.native-status', setNativeStatus); socket.off('obs.link-status', setLinkStatus)
+            statusSocket.off('disconnect', disconnected)
+        }
     }, [])
+    useEffect(() => {
+        if (configuration) socket.emit('events.obs.link-state.request')
+    }, [configuration])
     const nativeLabels: {[status: string]: string} = {
         active: '실제 표시 경로 판정 중', fallback: '보조 플러그인 미연결 / 기존 방식 사용 중',
         waiting: 'OBS 보조 플러그인 연결 대기', disabled: '기존 장면·소스 판정 사용 중',
@@ -78,6 +92,15 @@ function ObsSettings(props: ObsSettingsProps) {
                 <FormControlLabel control={<Checkbox checked={nativeTally} onChange={(_, checked) => setNativeTally(checked)} />} label="실제 표시 경로 판정 (Camera MIX / Source Switcher)" />
                 <Typography variant="body2">기존 장면·소스 배정을 유지합니다. OBS Tally Bridge 설치 시 비공개 MIX 경로도 판정하며, 미연결 시 기존 방식으로 동작합니다.</Typography>
                 <Typography variant="body2">연동 상태: {nativeLabels[nativeStatus] || nativeLabels.waiting} (저장된 설정 기준)</Typography>
+                <Typography variant="subtitle2">Sunjoo OBS Link 연결·버전</Typography>
+                <Typography variant="body2">OBS 연결: {linkStatus?.connected ? '연결됨' : '연결 대기 / 미연결'}</Typography>
+                <Typography variant="body2">Tally 허브: {APP_VERSION}</Typography>
+                {linkStatus && <>
+                    <Typography variant="body2">{linkStatus.compatibility || '연결 확인 대기'}</Typography>
+                    <Typography variant="body2">OBS Tally: {linkStatus.bridge}</Typography>
+                    <Typography variant="body2">Controller: {linkStatus.controller}</Typography>
+                    <Typography variant="body2">Multiview: {linkStatus.multiview}</Typography>
+                </>}
                 <ObsLiveModeSelect label="On-Air Status" testId="obs-liveMode" value={liveMode} onChange={setLiveMode} />
             </>)}
         </MixerSettingsWrapper>
