@@ -297,3 +297,74 @@ describe('OBS v5 broadcast stability', () => {
         expect(connector.selectableSourceCategories.constructor).toBe('source')
     })
 })
+
+describe('opt-in native OBS tally compatibility', () => {
+    const n = (name: string) => ({name})
+    const snapshot = (visible = ['Cam1'], programScenes = ['A']) => ({
+        protocol: 1, ready: true, collection: 'Main',
+        scenes: [{name: 'A', all: [n('Cam1'), n('Cam2'), n('ME1')], visible: visible.map(n)},
+            {name: 'B', all: [n('Cam2')], visible: [n('Cam2')]}],
+        programScenes: programScenes.map(n), previewScenes: [n('B')],
+    })
+    beforeEach(() => {
+        jest.useFakeTimers()
+        jest.spyOn(console, 'log').mockImplementation(() => {})
+        jest.spyOn(console, 'error').mockImplementation(() => {})
+    })
+    afterEach(async () => {
+        connector.disconnect(); await flush()
+        expect(jest.getTimerCount()).toBe(0)
+        jest.useRealTimers(); jest.restoreAllMocks()
+    })
+    test('default legacy mode never calls the native vendor', async () => {
+        create(); communicator.emitter = {emit: jest.fn()}; await start(); await advance(1000)
+        expect(communicator.emitter.emit).toHaveBeenCalledWith('obs.native-status', 'disabled')
+        expect(first.call.mock.calls.some(call => call[0] === 'CallVendorRequest')).toBe(false)
+    })
+    test('native MIX, completion, preview and existing channel IDs remain usable', async () => {
+        create(); connector.configuration.setNativeTally(true)
+        let state = snapshot(['Cam1', 'Cam2'])
+        const original = first.call.getMockImplementation()!
+        first.call.mockImplementation((type, data) => type === 'CallVendorRequest'
+            ? Promise.resolve({responseData: state}) : original(type, data))
+        await start(); await advance(0)
+        expect(tally()[0]).toEqual(expect.arrayContaining(['A', 'obs-source:Cam1', 'obs-source:Cam2', 'obs-scene-source:A:Cam2']))
+        expect(tally()[1]).toContain('obs-scene-source:B:Cam2')
+        expect(communicator.notifyChannels.mock.calls.slice(-1)[0][0].map((c: any) => c.id)).toContain('obs-scene-source:A:Cam2')
+        state = snapshot(['Cam2']); await advance(100)
+        expect(tally()[0]).not.toContain('obs-source:Cam1')
+        expect(tally()[0]).toContain('obs-source:Cam2')
+        state = snapshot(['Cam1'], ['B']); await advance(100)
+        expect(tally()[0]).not.toContain('obs-source:Cam1') // inactive ME contributes no PGM
+        expect(tally()[0]).toContain('obs-source:Cam2')
+    })
+    test('missing bridge keeps legacy tally and retries slowly', async () => {
+        create(); connector.configuration.setNativeTally(true)
+        const original = first.call.getMockImplementation()!
+        first.call.mockImplementation((type, data) => type === 'CallVendorRequest'
+            ? Promise.reject(new Error('Vendor not installed')) : original(type, data))
+        await start()
+        expect(tally()[0]).toContain('obs-source:Cam1'); expect(connector.isConnected()).toBe(true)
+        const vendorCalls = () => first.call.mock.calls.filter(call => call[0] === 'CallVendorRequest').length
+        expect(vendorCalls()).toBe(1); await advance(4999); expect(vendorCalls()).toBe(1)
+        await advance(1); expect(vendorCalls()).toBe(2)
+    })
+    test('liveMode also applies to native program paths', async () => {
+        create('stream'); connector.configuration.setNativeTally(true)
+        const original = first.call.getMockImplementation()!
+        first.call.mockImplementation((type, data) => type === 'CallVendorRequest'
+            ? Promise.resolve({responseData: snapshot(['Cam1', 'Cam2'])}) : original(type, data))
+        await start()
+        expect(tally()[0]).toEqual([]); expect(tally()[1]).toContain('obs-source:Cam2')
+        first.emit('StreamStateChanged', {outputActive: true}); expect(tally()[0]).toContain('obs-source:Cam2')
+    })
+    test('late response from old collection cannot resurrect native tally', async () => {
+        create(); connector.configuration.setNativeTally(true)
+        const pending = deferred(); const original = first.call.getMockImplementation()!
+        first.call.mockImplementation((type, data) => type === 'CallVendorRequest' ? pending.promise : original(type, data))
+        await start(); first.emit('CurrentSceneCollectionChanging')
+        pending.resolve({responseData: snapshot(['Cam2'])}); await flush()
+        expect(tally()).toEqual([null, null])
+        expect((connector as any).nativeSnapshot).toBeNull()
+    })
+})

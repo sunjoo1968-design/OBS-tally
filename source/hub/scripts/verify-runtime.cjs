@@ -97,7 +97,7 @@ async function main() {
         await start()
         const manifest = await (await fetch(`${url}/asset-manifest.json`)).json()
         const bundle = await (await fetch(`${url}${manifest.files['main.js']}`)).text()
-        assert(bundle.includes('V' + require('../package.json').version) && bundle.includes('made by SunjooAN'), 'Wrong frontend version')
+        assert(bundle.includes(require('../package.json').version) && bundle.includes('SunjooAn'), 'Wrong frontend version')
         const firmware = await (await fetch(`${url}/api/firmware/status`)).json()
         assert(firmware.targets.current.firmwareExists && firmware.targets['nodemcu-v3'].firmwareExists)
         assert(firmware.targets['legacy-nodemcu'].programFilesReady)

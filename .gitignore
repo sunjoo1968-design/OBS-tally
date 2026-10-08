@@ -33,3 +33,10 @@ source/ESP8266_vTally_Listener/*.pdf
 # generated local config outside the release template
 wifi-tally.json
 release/wifi-tally.json
+
+# Generated version metadata
+source/hub/src/app-version.json
+
+# Local PDCA session state
+docs/.pdca-status.json
+.pdca-status.json

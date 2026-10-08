@@ -1,0 +1,24 @@
+export type NativeScene = {name: string, all: string[], visible: string[]}
+export type NativeSnapshot = {collection: string, scenes: NativeScene[], programScenes: string[], previewScenes: string[]}
+export function parseNativeSnapshot(value: any): NativeSnapshot {
+    if (!value || value.protocol !== 1 || value.ready !== true || typeof value.collection !== 'string') throw new Error('OBS Tally Bridge is unavailable')
+    const names = (items: any, limit: number): string[] => {
+        if (!Array.isArray(items) || items.length > limit) throw new Error('Invalid native tally list')
+        const result = items.map(item => {
+            if (!item || typeof item.name !== 'string' || !item.name || item.name.length > 1024) throw new Error('Invalid native tally source')
+            return item.name as string
+        })
+        return Array.from(new Set(result)).sort()
+    }
+    if (!Array.isArray(value.scenes) || value.scenes.length > 512) throw new Error('Invalid native tally scenes')
+    const sceneNames = new Set<string>()
+    const scenes = value.scenes.map((item: any) => {
+        const name = names([item], 1)[0]
+        if (sceneNames.has(name)) throw new Error('Duplicate native tally scene')
+        sceneNames.add(name)
+        return {name, all: names(item.all, 8192), visible: names(item.visible, 8192)}
+    })
+    const programScenes = names(value.programScenes, 512), previewScenes = names(value.previewScenes, 512)
+    if ([...programScenes, ...previewScenes].some(name => !sceneNames.has(name))) throw new Error('Unknown native tally root')
+    return {collection: value.collection, scenes, programScenes, previewScenes}
+}

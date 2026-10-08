@@ -10,6 +10,7 @@ namespace VtallyTray;
 
 internal static class Program
 {
+    internal static readonly string AppVersion = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Split('+')[0] ?? "unknown";
     private const string HubUrl = "http://localhost:3000/";
 
     [STAThread]
@@ -120,12 +121,13 @@ internal sealed class TrayContext : ApplicationContext
         };
         menu.Items.Add(confirmExitMenuItem);
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add($"SunjooAn · v{Program.AppVersion}", null, (_, _) => MessageBox.Show($"vTally OBS · SunjooAn · v{Program.AppVersion}", "About vTally"));
         menu.Items.Add("Exit", null, (_, _) => ExitTray());
 
         trayIcon = new NotifyIcon
         {
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application,
-            Text = "vTally Hub",
+            Text = $"vTally Hub · SunjooAn · {Program.AppVersion}",
             ContextMenuStrip = menu,
             Visible = true
         };

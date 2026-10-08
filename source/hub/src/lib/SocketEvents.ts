@@ -18,6 +18,7 @@ export interface ServerSentEvents {
     'webTally.state': (data: {tally: WebTallyObjectType, command: StateCommand}) => void
     'webTally.invalid': (tallyName: string) => void
 
+    'obs.native-status': (status: string) => void
     'mixer.state': (data: {isConnected: boolean}) => void
     'program.state': (data: {programs: ChannelList, previews: ChannelList}) => void
     'channel.state': (data: {channels: ChannelSaveObject[]}) => void

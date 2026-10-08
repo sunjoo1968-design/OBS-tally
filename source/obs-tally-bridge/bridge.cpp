@@ -1,0 +1,155 @@
+#include <obs-module.h>
+#include <obs-frontend-api.h>
+#include "vendor/obs-websocket-api.h"
+#include <algorithm>
+#include <atomic>
+#include <memory>
+#include <iterator>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+OBS_DECLARE_MODULE()
+MODULE_EXPORT const char *obs_module_name() { return "OBS Tally Bridge " TALLY_VERSION " · SunjooAn"; }
+MODULE_EXPORT const char *obs_module_description() { return "Actual visible-source tally · SunjooAn · " TALLY_VERSION; }
+MODULE_EXPORT const char *obs_module_author() { return "SunjooAn"; }
+using Ref = std::unique_ptr<obs_source_t, decltype(&obs_source_release)>;
+using Data = std::unique_ptr<obs_data_t, decltype(&obs_data_release)>;
+using Array = std::unique_ptr<obs_data_array_t, decltype(&obs_data_array_release)>;
+static obs_websocket_vendor vendor = nullptr;
+static bool collectionChanging = false;
+
+struct Graph {
+    struct Edge { Ref child; bool visible; };
+    std::unordered_map<obs_source_t *, std::vector<Edge>> cache;
+    std::set<std::string> publicScenes;
+    const std::vector<Edge> &children(obs_source_t *source) {
+        auto entry = cache.try_emplace(source);
+        auto &edges = entry.first->second;
+        if (!entry.second || !source) return edges;
+        if (cache.size() > 8192) throw std::runtime_error("Node limit exceeded");
+        auto append = [&](obs_source_t *child, bool visible) {
+            Ref ref(obs_source_get_ref(child), obs_source_release);
+            if (ref) edges.push_back({std::move(ref), visible});
+        };
+        if (auto *scene = obs_group_or_scene_from_source(source)) {
+            obs_scene_enum_items(scene, [](obs_scene_t *, obs_sceneitem_t *item, void *p) {
+                auto &add = *static_cast<decltype(append) *>(p);
+                add(obs_sceneitem_get_source(item), obs_sceneitem_visible(item)); return true;
+            }, &append);
+        } else {
+            const char *id = obs_source_get_unversioned_id(source);
+            const bool fade = obs_source_get_type(source) == OBS_SOURCE_TYPE_TRANSITION && id && !strcmp(id, "fade_transition");
+            float time = 0.5f;
+            auto active = [&](obs_source_t *child) {
+                if (fade && edges.empty()) time = obs_transition_get_time(source);
+                append(child, true);
+            };
+            // Snapshot references under the enumerator lock, recurse only after it returns.
+            obs_source_enum_active_sources(source, [](obs_source_t *, obs_source_t *child, void *p) {
+                (*static_cast<decltype(active) *>(p))(child);
+            }, &active);
+            if (fade && edges.size() == 2) { edges[0].visible = time < 1.0f; edges[1].visible = time > 0.0f; }
+        }
+        return edges;
+    }
+    std::set<std::string> visible(obs_source_t *root) {
+        std::set<std::string> result;
+        std::unordered_set<obs_source_t *> visited;
+        auto walk = [&](auto &&self, obs_source_t *node, size_t depth) -> void {
+            if (!node || !visited.insert(node).second) return;
+            if (depth > 128 || visited.size() > 8192) throw std::runtime_error("Path limit exceeded");
+            if (!obs_obj_is_private(node)) result.insert(obs_source_get_name(node));
+            for (const auto &edge : children(node)) if (edge.visible) self(self, edge.child.get(), depth + 1);
+        };
+        walk(walk, root, 0); return result;
+    }
+};
+static Array names(const std::set<std::string> &values) {
+    Array array(obs_data_array_create(), obs_data_array_release);
+    for (const auto &name : values) {
+        Data item(obs_data_create(), obs_data_release);
+        obs_data_set_string(item.get(), "name", name.c_str()); obs_data_array_push_back(array.get(), item.get());
+    }
+    return array;
+}
+// Exported for isolated libobs lifecycle/transition tests; returned data is owned by caller.
+MODULE_EXPORT obs_data_t *tally_bridge_root_snapshot(obs_source_t *root) {
+    try {
+        Graph graph; auto visible = names(graph.visible(root));
+        auto *data = obs_data_create(); obs_data_set_array(data, "visible", visible.get()); return data;
+    } catch (...) { return nullptr; }
+}
+static void snapshotUi(void *param) {
+    auto *response = static_cast<obs_data_t *>(param);
+    obs_data_set_int(response, "protocol", 1);
+    obs_data_set_string(response, "version", TALLY_VERSION);
+    obs_data_set_string(response, "author", "SunjooAn");
+    obs_data_set_bool(response, "ready", false);
+    if (collectionChanging) return;
+    struct Scenes {
+        obs_frontend_source_list list{};
+        ~Scenes() { obs_frontend_source_list_free(&list); }
+    } scenes;
+    obs_frontend_get_scenes(&scenes.list);
+    if (scenes.list.sources.num > 512) return;
+    char *collection = obs_frontend_get_current_scene_collection();
+    obs_data_set_string(response, "collection", collection ? collection : ""); bfree(collection);
+    try {
+        Graph graph;
+        Array rows(obs_data_array_create(), obs_data_array_release);
+        for (size_t i = 0; i < scenes.list.sources.num; ++i) {
+            auto *root = scenes.list.sources.array[i];
+            std::string name = obs_source_get_name(root); graph.publicScenes.insert(name);
+            auto visible = graph.visible(root);
+            std::set<std::string> all;
+            // Full-tree callback only copies names: no recursive API calls while OBS holds locks.
+            obs_source_enum_full_tree(root, [](obs_source_t *, obs_source_t *child, void *p) {
+                if (!obs_obj_is_private(child)) static_cast<std::set<std::string> *>(p)->insert(obs_source_get_name(child));
+            }, &all);
+            if (all.size() > 8192) throw std::runtime_error("Inventory limit exceeded");
+            visible.erase(name); all.erase(name);
+            Data row(obs_data_create(), obs_data_release);
+            auto a = names(all), v = names(visible);
+            obs_data_set_string(row.get(), "name", name.c_str());
+            obs_data_set_array(row.get(), "all", a.get()); obs_data_set_array(row.get(), "visible", v.get());
+            obs_data_array_push_back(rows.get(), row.get());
+        }
+        Ref program(obs_get_output_source(0), obs_source_release);
+        if (!program) program.reset(obs_frontend_get_current_scene());
+        Ref preview(obs_frontend_preview_program_mode_active() ? obs_frontend_get_current_preview_scene() : nullptr, obs_source_release);
+        auto roots = [&](obs_source_t *root) {
+            const auto path = graph.visible(root);
+            std::set<std::string> result;
+            std::set_intersection(path.begin(), path.end(), graph.publicScenes.begin(), graph.publicScenes.end(), std::inserter(result, result.end()));
+            return names(result);
+        };
+        auto pgm = roots(program.get()), pvw = roots(preview.get());
+        obs_data_set_array(response, "scenes", rows.get());
+        obs_data_set_array(response, "programScenes", pgm.get()); obs_data_set_array(response, "previewScenes", pvw.get());
+        obs_data_set_bool(response, "ready", true);
+    } catch (const std::exception &error) { obs_data_set_string(response, "error", error.what()); }
+}
+static void snapshot(obs_data_t *, obs_data_t *response, void *) {
+    // The vendor request worker waits until all borrowed frontend values have been captured.
+    obs_queue_task(OBS_TASK_UI, snapshotUi, response, true);
+}
+static void frontendEvent(enum obs_frontend_event event, void *) {
+    if (event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING || event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP) collectionChanging = true;
+    if (event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED || event == OBS_FRONTEND_EVENT_FINISHED_LOADING) collectionChanging = false;
+}
+bool obs_module_load() { obs_frontend_add_event_callback(frontendEvent, nullptr); return true; }
+void obs_module_post_load() {
+    vendor = obs_websocket_register_vendor("sunjooan-tally");
+    if (!vendor || !obs_websocket_vendor_register_request(vendor, "GetSnapshot", snapshot, nullptr)) {
+        blog(LOG_WARNING, "[OBS Tally Bridge] Vendor API unavailable"); return;
+    }
+    blog(LOG_INFO, "[OBS Tally Bridge] SunjooAn · " TALLY_VERSION);
+}
+void obs_module_unload() {
+    if (vendor) obs_websocket_vendor_unregister_request(vendor, "GetSnapshot");
+    obs_frontend_remove_event_callback(frontendEvent, nullptr);
+}

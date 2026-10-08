@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
+import { Checkbox, FormControlLabel, Typography } from '@material-ui/core'
 import MixerSettingsWrapper from '../../../components/config/MixerSettingsWrapper'
 import ValidatingInput from '../../../components/config/ValidatingInput'
 import ExternalLink from '../../../components/ExternalLink'
@@ -22,6 +23,16 @@ function ObsSettings(props: ObsSettingsProps) {
     const [portValid, setPortValid] = useState(true)
     const [password, setPassword] = useState<string|null>(null)
     const [liveMode, setLiveMode] = useState<ObsConfigurationLiveMode|null>(null)
+    const [nativeTally, setNativeTally] = useState(false)
+    const [nativeStatus, setNativeStatus] = useState('waiting')
+    useEffect(() => {
+        socket.on('obs.native-status', setNativeStatus)
+        return () => { socket.off('obs.native-status', setNativeStatus) }
+    }, [])
+    const nativeLabels: {[status: string]: string} = {
+        active: '실제 표시 경로 판정 중', fallback: '보조 플러그인 미연결 / 기존 방식 사용 중',
+        waiting: 'OBS 보조 플러그인 연결 대기', disabled: '기존 장면·소스 판정 사용 중',
+    }
     const liveModeValid = liveMode !== null
     const isLoading = !configuration
     const isValid = ipValid && portValid && liveModeValid
@@ -30,6 +41,7 @@ function ObsSettings(props: ObsSettingsProps) {
         // when default settings change
         if (configuration) {
             setLiveMode(configuration.getLiveMode())
+            setNativeTally(configuration.getNativeTally())
         }
     }, [configuration])
 
@@ -44,6 +56,7 @@ function ObsSettings(props: ObsSettingsProps) {
             config.setPort(port)
             config.setPassword(password)
             config.setLiveMode(liveMode)
+            config.setNativeTally(nativeTally)
 
             socket.emit('config.change.obs', config.toJson(), props.id)
         }
@@ -62,6 +75,9 @@ function ObsSettings(props: ObsSettingsProps) {
                 <ValidatingInput label="Obs IP" testId="obs-ip" object={configuration} propertyName="ip" onValid={(newIp) => { setIp(newIp); setIpValid(true) }} onInvalid={() => setIpValid(false)} />
                 <ValidatingInput label="Obs Port" testId="obs-port" object={configuration} propertyName="port" onValid={(newPort) => { setPort(newPort); setPortValid(true) }} onInvalid={() => setPortValid(false)} />
                 <ValidatingInput label="Obs Password" testId="obs-password" object={configuration} propertyName="password" onValid={(newPassword) => { setPassword(newPassword) }} onInvalid={() => {}} />
+                <FormControlLabel control={<Checkbox checked={nativeTally} onChange={(_, checked) => setNativeTally(checked)} />} label="실제 표시 경로 판정 (Camera MIX / Source Switcher)" />
+                <Typography variant="body2">기존 장면·소스 배정을 유지합니다. OBS Tally Bridge 설치 시 비공개 MIX 경로도 판정하며, 미연결 시 기존 방식으로 동작합니다.</Typography>
+                <Typography variant="body2">연동 상태: {nativeLabels[nativeStatus] || nativeLabels.waiting} (저장된 설정 기준)</Typography>
                 <ObsLiveModeSelect label="On-Air Status" testId="obs-liveMode" value={liveMode} onChange={setLiveMode} />
             </>)}
         </MixerSettingsWrapper>

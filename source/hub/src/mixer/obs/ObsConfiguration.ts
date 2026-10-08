@@ -6,6 +6,7 @@ export type ObsConfigurationSaveType = {
     ip: string
     port: number
     password?: string
+    nativeTally?: boolean
     liveMode?: ObsConfigurationLiveMode
 }
 
@@ -15,6 +16,7 @@ class ObsConfiguration extends Configuration {
     ip: IpAddress
     port: IpPort
     password: string
+    nativeTally = false
     liveMode: ObsConfigurationLiveMode
 
 
@@ -30,6 +32,7 @@ class ObsConfiguration extends Configuration {
         this.loadIpAddress("ip", this.setIp.bind(this), data)
         this.loadIpPort("port", this.setPort.bind(this), data)
         this.setPassword(data.password || null)
+        this.nativeTally = data.nativeTally === true
         data.liveMode && this.setLiveMode(data.liveMode)
     }
     toJson(): ObsConfigurationSaveType {
@@ -37,6 +40,7 @@ class ObsConfiguration extends Configuration {
             ip: this.ip.toString(),
             port: this.port.toNumber(),
             password: this.password,
+            nativeTally: this.nativeTally,
             liveMode: this.liveMode,
         }
     }
@@ -85,6 +89,9 @@ class ObsConfiguration extends Configuration {
     setLiveMode(mode: ObsConfigurationLiveMode) {
         this.liveMode = mode
     }
+    setNativeTally(enabled: boolean) { this.nativeTally = enabled; return this }
+    getNativeTally() { return this.nativeTally }
+
     getLiveMode() {
         return this.liveMode
     }

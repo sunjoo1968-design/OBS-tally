@@ -28,6 +28,7 @@ export interface EventHandlersDataMap {
     'config.changed.mixer': (mixerName: string) => void
     'mixer.connected': () => void
     'mixer.disconnected': () => void
+    'obs.native-status': (status: string) => void
     'program.changed': (data: {programs: ChannelList, previews: ChannelList}) => void
     'tally.created': (t: Tally) => void
     'tally.changed': (t: Tally|undefined) => void

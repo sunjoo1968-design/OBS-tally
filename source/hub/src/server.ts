@@ -48,6 +48,8 @@ const io = socketIo(server)
 app.use(express.json())
 
 const myEmitter = new ServerEventEmitter()
+let obsNativeStatus = 'disabled'
+myEmitter.on('obs.native-status', status => { obsNativeStatus = status })
 myEmitter.setMaxListeners(99)
 const myConfiguration = new AppConfiguration(myEmitter)
 if (myConfiguration.isTest()) {
@@ -191,6 +193,7 @@ io.on('connection', (socket: ServerSideSocket) => {
   })
 
   const configEvents = [
+    new SocketAwareEvent(myEmitter, 'obs.native-status', socket, (socket, status) => socket.emit('obs.native-status', status)),
     new SocketAwareEvent(myEmitter, 'config.changed.atem', socket, (socket, atemConfiguration) => {
       socket.emit('config.state.atem', atemConfiguration.toJson())
     }),
@@ -209,6 +212,7 @@ io.on('connection', (socket: ServerSideSocket) => {
   ]
   socket.on('events.config.subscribe', () => {
     configEvents.forEach(pipe => pipe.register())
+    socket.emit('obs.native-status', obsNativeStatus)
 
     socket.emit('config.state.atem', myConfiguration.getAtemConfiguration().toJson())
     socket.emit('config.state.mixer', {mixerName: myConfiguration.getMixerSelection() || "", allowedMixers: MixerDriver.getAllowedMixers(myConfiguration.isDev(), myConfiguration.isTest())})

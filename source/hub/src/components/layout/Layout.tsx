@@ -1,4 +1,5 @@
 import React from 'react'
+import { APP_VERSION, APP_AUTHOR } from '../../appMetadata'
 import { AppBar, Button, Container, makeStyles, Toolbar, Typography } from '@material-ui/core'
 import { Link as RouterLink, useLocation } from 'react-router-dom'
 
@@ -74,8 +75,8 @@ const Layout = ({testId: cypressId, children}: LayoutProps) => {
           <Button className={`${classes.navButton} ${isActive('/firmware') ? classes.activeNavButton : ''}`} component={RouterLink} to="/firmware">Firmware</Button>
         </div>
         <div className={classes.appMeta}>
-          <Typography className={classes.appMetaText} component="span">made by SunjooAN</Typography>
-          <Typography className={classes.appMetaText} component="span">V1.5.12</Typography>
+          <Typography className={classes.appMetaText} component="span">제작자 {APP_AUTHOR}</Typography>
+          <Typography className={classes.appMetaText} component="span">V{APP_VERSION}</Typography>
         </div>
       </Toolbar>
     </AppBar>

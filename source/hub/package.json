@@ -1,6 +1,6 @@
 {
   "name": "wifi-vtally",
-  "version": "1.5.12",
+  "version": "1.6.0-obs.1",
   "private": true,
   "dependencies": {
     "atem-connection": "^3.0.0-nightly-latest-20211125-222857-2b30eea.0",
@@ -22,7 +22,11 @@
     "test:ci": "CI=true react-scripts test",
     "cypress:open": "cypress open",
     "cypress:backend": "ts-node --project tsconfig.server.json src/server.ts --env=development --with-test",
-    "lint": "eslint ."
+    "lint": "eslint .",
+    "prebuild:backend": "node scripts/sync-version.cjs",
+    "prebuild:frontend": "node scripts/sync-version.cjs",
+    "prestart:frontend": "node scripts/sync-version.cjs",
+    "pretest": "node scripts/sync-version.cjs"
   },
   "devDependencies": {
     "@material-ui/core": "^4.12.3",

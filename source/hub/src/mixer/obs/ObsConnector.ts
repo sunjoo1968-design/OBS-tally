@@ -3,6 +3,7 @@ import Channel from '../../domain/Channel'
 import { MixerCommunicator } from '../../lib/MixerCommunicator'
 import { Connector } from '../interfaces'
 import ObsConfiguration from './ObsConfiguration'
+import { NativeSnapshot, parseNativeSnapshot } from './ObsNativeTally'
 
 const requestTimeoutMs = 5000
 const connectTimeoutMs = 8000
@@ -26,6 +27,10 @@ class ObsConnector implements Connector {
     reconnectTimeout: NodeJS.Timeout | null = null
     obs: OBSWebSocket | null = null
     connected = false
+    private nativeTimer: NodeJS.Timeout | null = null
+    private nativeSnapshot: NativeSnapshot | null = null
+    private nativeStatus = 'disabled'
+    private nativeInventory = ''
     private stopped = true
     private collectionChanging = false
     private collectionEpoch = 0
@@ -55,6 +60,8 @@ class ObsConnector implements Connector {
     connect() {
         if (!this.stopped) return
         this.stopped = false
+        this.nativeStatus = this.configuration.getNativeTally() ? 'waiting' : 'disabled'
+        this.communicator.emitter?.emit('obs.native-status', this.nativeStatus)
         this.startConnection()
     }
 
@@ -111,12 +118,14 @@ class ObsConnector implements Connector {
             this.collectionEpoch++
             this.cancelRequests()
             this.clearRefresh()
+            this.clearNative()
             this.resetScenes()
         })
         client.on('CurrentSceneCollectionChanged', () => {
             if (!this.isCurrent(client)) return
             this.collectionChanging = false
             this.scheduleSceneRefresh(0)
+            this.scheduleNative(client, 0)
             void this.updatePreviewScene(client)
             this.updateOutputStates()
         })
@@ -159,6 +168,7 @@ class ObsConnector implements Connector {
             this.scheduleSceneRefresh(0)
             void this.updatePreviewScene(client)
             this.updateOutputStates()
+            this.scheduleNative(client, 0)
             this.scheduleHeartbeat(client)
             console.log('Connected to OBS')
         }).catch(error => this.failConnection(client, error))
@@ -193,6 +203,52 @@ class ObsConnector implements Connector {
         })
     }
 
+    private setNativeStatus(status: string) {
+        if (this.nativeStatus === status) return
+        this.nativeStatus = status
+        this.communicator.emitter?.emit('obs.native-status', status)
+    }
+
+    private clearNative() {
+        if (this.nativeTimer) clearTimeout(this.nativeTimer)
+        this.nativeTimer = null
+        this.nativeSnapshot = null
+        this.nativeInventory = ''
+        this.setNativeStatus(this.configuration.getNativeTally() ? 'waiting' : 'disabled')
+    }
+
+    private scheduleNative(client: OBSWebSocket, delay = 100) {
+        if (!this.configuration.getNativeTally() || !this.canRequest(client) || this.nativeTimer) return
+        if (this.nativeStatus === 'disabled') this.setNativeStatus('waiting')
+        this.nativeTimer = setTimeout(async () => {
+            this.nativeTimer = null
+            const epoch = this.collectionEpoch
+            let nextDelay = 100
+            try {
+                const response = await this.request(client, 'CallVendorRequest', epoch, {vendorName: 'sunjooan-tally', requestType: 'GetSnapshot'})
+                if (!this.canRequest(client, epoch)) return
+                this.nativeSnapshot = parseNativeSnapshot(response.responseData)
+                this.setNativeStatus('active')
+                const inventory = JSON.stringify(this.nativeSnapshot.scenes.map(scene => [scene.name, scene.all]))
+                if (inventory !== this.nativeInventory) {
+                    this.nativeInventory = inventory
+                    this.scheduleSceneRefresh(0)
+                }
+                this.notifyChanged()
+            } catch (error) {
+                if (!this.canRequest(client, epoch)) return
+                this.nativeSnapshot = null
+                this.nativeInventory = ''
+                nextDelay = 5000
+                this.setNativeStatus('fallback')
+                this.notifyChanged()
+                this.logRequestError(error)
+            } finally {
+                if (this.canRequest(client, epoch)) this.scheduleNative(client, nextDelay)
+            }
+        }, delay)
+    }
+
     private resetScenes() {
         this.programRevision++
         this.previewRevision++
@@ -223,6 +279,7 @@ class ObsConnector implements Connector {
         this.connectTimer = this.heartbeatTimer = null
         this.cancelRequests()
         this.clearRefresh()
+        this.clearNative()
         this.resetScenes()
         this.communicator.notifyMixerIsDisconnected()
         client.removeAllListeners()
@@ -366,6 +423,11 @@ class ObsConnector implements Connector {
             visible[name] = snapshot.visible
         }
         if (!this.canRequest(client, epoch) || sourceRevision !== this.sourceRevision) return
+        for (const scene of this.nativeSnapshot?.scenes || []) {
+            if (!names.includes(scene.name)) continue
+            selectable[scene.name] = Array.from(new Set([...selectable[scene.name], ...scene.all]))
+            for (const source of scene.all) { sources.add(source); categories[source] = categories[source] || 'source' }
+        }
         // Publish a complete snapshot; never erase the cache while reads are in flight.
         this.visibleSourcesByScene = visible
         this.selectableSourcesByScene = selectable
@@ -400,11 +462,19 @@ class ObsConnector implements Connector {
             // Legacy global source IDs stay active for existing saved configurations.
             return [scene, ...visible, ...contextual]
         })))
-        const programs = expand(this.programScenes)
+        const native = this.configuration.getNativeTally() ? this.nativeSnapshot : null
+        const nativeExpand = (roots: string[]) => Array.from(new Set(roots.flatMap(root => {
+            const scene = native?.scenes.find(item => item.name === root)
+            return [root, ...(scene?.visible || []).flatMap(source => [
+                `${obsSourceChannelPrefix}${source}`, sceneSourceChannelId(root, source),
+                ...(native?.scenes.some(item => item.name === source) ? [source] : []),
+            ])]
+        }))).sort()
+        const programs = native ? nativeExpand(native.programScenes) : expand(this.programScenes)
         const mode = this.configuration.getLiveMode()
         const previewOnly = mode === 'stream' ? !this.isStreaming : mode === 'record' ? !this.isRecording
             : mode === 'streamOrRecord' ? !this.isStreaming && !this.isRecording : false
-        this.communicator.notifyProgramPreviewChanged(previewOnly ? [] : programs, previewOnly ? programs : expand(this.previewScenes))
+        this.communicator.notifyProgramPreviewChanged(previewOnly ? [] : programs, previewOnly ? programs : native ? nativeExpand(native.previewScenes) : expand(this.previewScenes))
     }
 
     disconnect() {
@@ -418,6 +488,7 @@ class ObsConnector implements Connector {
         this.reconnectTimeout = this.connectTimer = this.heartbeatTimer = null
         this.cancelRequests()
         this.clearRefresh()
+        this.clearNative()
         this.resetScenes()
         this.communicator.notifyMixerIsDisconnected()
         if (client) {
