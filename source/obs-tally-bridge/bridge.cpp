@@ -22,6 +22,8 @@ using Data = std::unique_ptr<obs_data_t, decltype(&obs_data_release)>;
 using Array = std::unique_ptr<obs_data_array_t, decltype(&obs_data_array_release)>;
 static obs_websocket_vendor vendor = nullptr;
 static bool collectionChanging = false;
+static std::atomic<bool> stopping{false};
+static bool frontendExitSeen = false;
 
 struct Graph {
     struct Edge { Ref child; bool visible; };
@@ -134,7 +136,7 @@ static void snapshotUi(void *param) {
     obs_data_set_string(response, "version", TALLY_VERSION);
     obs_data_set_string(response, "author", "SunjooAn");
     obs_data_set_bool(response, "ready", false);
-    if (collectionChanging) return;
+    if (stopping.load(std::memory_order_acquire) || collectionChanging) return;
     struct Scenes {
         obs_frontend_source_list list{};
         ~Scenes() { obs_frontend_source_list_free(&list); }
@@ -194,14 +196,27 @@ static void snapshotUi(void *param) {
     } catch (const std::exception &error) { obs_data_set_string(response, "error", error.what()); }
 }
 static void snapshot(obs_data_t *, obs_data_t *response, void *) {
+    if (stopping.load(std::memory_order_acquire)) {
+        obs_data_set_bool(response, "ready", false); return;
+    }
     // The vendor request worker waits until all borrowed frontend values have been captured.
     obs_queue_task(OBS_TASK_UI, snapshotUi, response, true);
 }
 static void frontendEvent(enum obs_frontend_event event, void *) {
+    if (event == OBS_FRONTEND_EVENT_EXIT) {
+        // Provider/API is still alive at this event, unlike obs_module_unload.
+        stopping.store(true, std::memory_order_release);
+        frontendExitSeen = true;
+        if (vendor) obs_websocket_vendor_unregister_request(vendor, "GetSnapshot");
+        vendor = nullptr;
+        _ph = nullptr;
+        blog(LOG_INFO, "[OBS Tally Bridge] Shutdown gate closed; request unregistered before provider unload");
+        return;
+    }
     if (event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING || event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP) collectionChanging = true;
     if (event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED || event == OBS_FRONTEND_EVENT_FINISHED_LOADING) collectionChanging = false;
 }
-bool obs_module_load() { obs_frontend_add_event_callback(frontendEvent, nullptr); return true; }
+bool obs_module_load() { stopping.store(false); frontendExitSeen = false; obs_frontend_add_event_callback(frontendEvent, nullptr); return true; }
 void obs_module_post_load() {
     vendor = obs_websocket_register_vendor("sunjooan-tally");
     if (!vendor || !obs_websocket_vendor_register_request(vendor, "GetSnapshot", snapshot, nullptr)) {
@@ -210,6 +225,8 @@ void obs_module_post_load() {
     blog(LOG_INFO, "[OBS Tally Bridge] SunjooAn · " TALLY_VERSION);
 }
 void obs_module_unload() {
-    if (vendor) obs_websocket_vendor_unregister_request(vendor, "GetSnapshot");
-    obs_frontend_remove_event_callback(frontendEvent, nullptr);
+    stopping.store(true, std::memory_order_release);
+    // Never call the cached vendor proc handler here: provider unload order is unspecified.
+    vendor = nullptr; _ph = nullptr;
+    if (!frontendExitSeen) obs_frontend_remove_event_callback(frontendEvent, nullptr);
 }
