@@ -121,13 +121,13 @@ internal sealed class TrayContext : ApplicationContext
         };
         menu.Items.Add(confirmExitMenuItem);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add($"SunjooAn · v{Program.AppVersion}", null, (_, _) => MessageBox.Show($"vTally OBS · SunjooAn · v{Program.AppVersion}", "About vTally"));
+        menu.Items.Add($"SunjooAn · v{Program.AppVersion}", null, (_, _) => MessageBox.Show($"Sunjoo OBS Link Tally · SunjooAn · v{Program.AppVersion}", "About Sunjoo OBS Link Tally"));
         menu.Items.Add("Exit", null, (_, _) => ExitTray());
 
         trayIcon = new NotifyIcon
         {
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application,
-            Text = $"vTally Hub · SunjooAn · {Program.AppVersion}",
+            Text = $"Sunjoo OBS Link Tally · SunjooAn · {Program.AppVersion}",
             ContextMenuStrip = menu,
             Visible = true
         };

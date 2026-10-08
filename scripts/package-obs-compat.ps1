@@ -26,3 +26,5 @@ $zip = [IO.Compression.ZipArchive]::new($stream,[IO.Compression.ZipArchiveMode]:
 try { foreach ($file in $files) { [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$file.FullName,[IO.Path]::GetRelativePath($output,$file.FullName).Replace('\','/')) | Out-Null } }
 finally { $zip.Dispose(); $stream.Dispose() }
 Get-Item -LiteralPath (Join-Path $root "release/wifi-tally-$version-OBS-compat.zip") | Select-Object FullName,Length
+
+if (Test-Path -LiteralPath "$PSScriptRoot/package-obs-link.ps1") { & "$PSScriptRoot/package-obs-link.ps1" }

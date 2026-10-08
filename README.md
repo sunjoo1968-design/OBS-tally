@@ -1,3 +1,7 @@
+# Sunjoo OBS Link Tally
+
+제작자 **SunjooAn** · 현재 버전 **1.6.0-obs.5**. [통합 버전 안내](docs/OBS_LINK_SUITE.md).
+
 > OBS 호환 개발판 **1.6.0-obs.3 · SunjooAn**: [기능·설치·복귀 안내](docs/OBS_CONTROLLER_COMPAT.md). 현장 안정판 1.5.12는 유지됩니다.
 
 # OBS Tally v1.5.12

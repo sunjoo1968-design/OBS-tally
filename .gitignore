@@ -40,3 +40,4 @@ source/hub/src/app-version.json
 # Local PDCA session state
 docs/.pdca-status.json
 .pdca-status.json
+archive/

@@ -64,6 +64,7 @@ async function main() {
     const httpPort = await freePort()
     const url = `http://127.0.0.1:${httpPort}`
     fs.writeFileSync(configFile, JSON.stringify({
+        tallyPort: 0, // isolated test socket: OS selects an unused UDP port
         mixer: 'obs', obs: {ip: '127.0.0.1', port: obsPort, liveMode: 'always', nativeTally: true},
         tallies: [{name: 'SmokeCam', type: 'web', channelIds: ['obs-scene-source:Camera-01:Camera'], channelMatchMode: 'or'}],
     }))

@@ -14,8 +14,8 @@
 
 OBS_DECLARE_MODULE()
 MODULE_EXPORT const char *obs_module_version() { return TALLY_VERSION; }
-MODULE_EXPORT const char *obs_module_name() { return "OBS Tally Bridge " TALLY_VERSION " · SunjooAn"; }
-MODULE_EXPORT const char *obs_module_description() { return "Actual visible-source tally · SunjooAn · " TALLY_VERSION; }
+MODULE_EXPORT const char *obs_module_name() { return "Sunjoo OBS Link Tally " TALLY_VERSION " · SunjooAn"; }
+MODULE_EXPORT const char *obs_module_description() { return "Sunjoo OBS Link Tally actual visible-source tally · SunjooAn · " TALLY_VERSION; }
 MODULE_EXPORT const char *obs_module_author() { return "SunjooAn"; }
 using Ref = std::unique_ptr<obs_source_t, decltype(&obs_source_release)>;
 using Data = std::unique_ptr<obs_data_t, decltype(&obs_data_release)>;
@@ -197,6 +197,11 @@ static void snapshotUi(void *param) {
     obs_data_set_int(response, "protocol", 1);
     obs_data_set_string(response, "version", TALLY_VERSION);
     obs_data_set_string(response, "author", "SunjooAn");
+    obs_data_set_string(response, "suite", "Sunjoo OBS Link");
+    for (const char *moduleName : {"camera-mix-hybrid", "obs-multiview-plus"}) {
+        auto *module = obs_get_module(moduleName);
+        obs_data_set_string(response, moduleName, module ? obs_get_module_name(module) : "");
+    }
     obs_data_set_bool(response, "ready", false);
     if (stopping.load(std::memory_order_acquire) || collectionChanging) return;
     struct Scenes {

@@ -1,5 +1,5 @@
 import React from 'react'
-import { APP_VERSION, APP_AUTHOR } from '../../appMetadata'
+import { APP_VERSION, APP_AUTHOR, APP_NAME } from '../../appMetadata'
 import { AppBar, Button, Container, makeStyles, Toolbar, Typography } from '@material-ui/core'
 import { Link as RouterLink, useLocation } from 'react-router-dom'
 
@@ -68,7 +68,7 @@ const Layout = ({testId: cypressId, children}: LayoutProps) => {
   return (<div data-testid={`page-${cypressId}`}>
     <AppBar position="static">
       <Toolbar className={classes.toolbar}>
-        <img width="106" height="40" className={classes.logo} src="/logo-with-text.svg" alt="vTally" />
+        <Typography component="span">{APP_NAME}</Typography>
         <div className={classes.nav}>
           <Button className={`${classes.navButton} ${isActive('/') ? classes.activeNavButton : ''}`} component={RouterLink} to="/">Tallies</Button>
           <Button className={`${classes.navButton} ${isActive('/config') ? classes.activeNavButton : ''}`} component={RouterLink} to="/config">Configuration</Button>

@@ -47,7 +47,7 @@ for(const pgm of [1,2]){
  const data=await snapshot();check(data,'program',pgm);check(data,'preview',3-pgm);
  console.log(`PASS actual OBS Hybrid ME1: PGM scene/source camera ${pgm}, PVW camera ${3-pgm}, private-copy bus identities preserved`);
 }
-const data=await snapshot();assert(data.version==='1.6.0-obs.4');
+const data=await snapshot();assert(data.version===require('../package.json').version);
 const result=spawnSync(python,[close,String(child.pid),exe],{windowsHide:true,encoding:'utf8'});assert(result.status===0,result.stderr);
 assert.strictEqual(await Promise.race([exited,sleep(15000).then(()=>{throw Error('Normal shutdown timeout');})]),0);
 console.log('PASS actual OBS vendor API + normal shutdown exit=0, SunjooAn '+data.version);
