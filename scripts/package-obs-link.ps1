@@ -18,7 +18,7 @@ if (Test-Path -LiteralPath "$linkRoot/scripts/camera-mix-hybrid.lua") {
     $linkComponent = 'tally'
     $linkVersion = (Get-Content -LiteralPath "$linkRoot/source/hub/package.json" -Raw | ConvertFrom-Json).version
     $linkStage = "$linkRoot/release/v$linkVersion"
-    Copy-Item -LiteralPath "$linkRoot/.build-tools/bridge-build/Release/obs-tally-bridge.dll" -Destination "$linkStage/obs-plugin/obs-plugins/64bit" -Force
+    Copy-Item -LiteralPath $(if ($linkVersion -match "obs33") { "$linkRoot/.build-tools/obs33-bridge/Release/obs-tally-bridge.dll" } else { "$linkRoot/.build-tools/bridge-build/Release/obs-tally-bridge.dll" }) -Destination "$linkStage/obs-plugin/obs-plugins/64bit" -Force
     New-Item -ItemType Directory -Force "$linkStage/source/hub" | Out-Null
     Copy-Item -LiteralPath "$linkRoot/source/obs-tally-bridge" -Destination "$linkStage/source" -Recurse -Force
     Copy-Item -LiteralPath "$linkRoot/source/hub/package.json" -Destination "$linkStage/source/hub" -Force

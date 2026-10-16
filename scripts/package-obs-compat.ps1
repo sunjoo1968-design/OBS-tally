@@ -1,13 +1,13 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $version = (Get-Content "$root/source/hub/package.json" -Raw | ConvertFrom-Json).version
-if ($version -notmatch '^\d+\.\d+\.\d+-obs\.\d+$') { throw 'OBS development version expected' }
+if ($version -notmatch '^\d+\.\d+\.\d+-(obs\.\d+|obs33\.rc\d+)$') { throw 'OBS development version expected' }
 $output = Join-Path $root "release/v$version"
 New-Item -ItemType Directory -Force "$output/hub","$output/obs-plugin/obs-plugins/64bit","$output/licenses" | Out-Null
 Copy-Item "$root/source/hub/portable/vtally-server.exe" "$output/hub/vtally-server-obs.exe" -Force
 Copy-Item "$root/source/hub/portable/obs-single-build/vtally-web.exe" "$output/hub/vtally-web-obs.exe" -Force
 Copy-Item "$root/source/hub/firmware" "$output/hub" -Recurse -Force
-Copy-Item "$root/.build-tools/bridge-build/Release/obs-tally-bridge.dll" "$output/obs-plugin/obs-plugins/64bit" -Force
+Copy-Item $(if ($version -match "obs33") { "$root/.build-tools/obs33-bridge/Release/obs-tally-bridge.dll" } else { "$root/.build-tools/bridge-build/Release/obs-tally-bridge.dll" }) "$output/obs-plugin/obs-plugins/64bit" -Force
 Copy-Item "$root/docs/OBS_CONTROLLER_COMPAT.md" "$output/README.md" -Force
 Copy-Item "$root/LICENSE" "$output/licenses/LICENSE-wifi-tally-MIT" -Force
 Copy-Item "$root/source/obs-tally-bridge/LICENSE" "$output/licenses/LICENSE-OBS-bridge-GPL" -Force

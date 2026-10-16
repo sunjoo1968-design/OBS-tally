@@ -1,10 +1,11 @@
-param([string]$ObsPath = 'C:\Program Files\obs-studio', [switch]$SkipDependencies)
+param([string]$ObsPath = 'C:\Program Files\obs-studio', [switch]$SkipDependencies, [string]$ObsSourceDir = '', [string]$ObsBuildDir = '.build-tools/bridge-build')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 Push-Location $root
 try {
     $version = (Get-Content source/hub/package.json -Raw | ConvertFrom-Json).version
-    $sdk = Join-Path $root '.build-tools/obs-studio-32.2.2'
+    if ($version -match 'obs33' -and ((-not $ObsSourceDir) -or ((Get-Item "$ObsPath/bin/64bit/obs.dll").VersionInfo.FileVersion -notmatch '^33\.'))) { throw 'Use build-obs33.ps1 with an OBS33 source SDK and OBS33 runtime' }
+    $sdk = if ($ObsSourceDir) { $ObsSourceDir } else { Join-Path $root '.build-tools/obs-studio-32.2.2' }
     New-Item -ItemType Directory -Force .build-tools | Out-Null
     if (-not (Test-Path -LiteralPath "$sdk/libobs/obs.h")) {
         Invoke-WebRequest 'https://codeload.github.com/obsproject/obs-studio/zip/refs/tags/32.2.2' -OutFile .build-tools/obs-32.2.2.zip
@@ -25,9 +26,9 @@ try {
         & "$toolDir/lib.exe" /nologo "/def:$imports/$module.def" /machine:x64 "/out:$imports/$module.lib"
         if ($LASTEXITCODE -ne 0) { throw 'OBS import library failed' }
     }
-    cmake -S source/obs-tally-bridge -B .build-tools/bridge-build -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_GENERATOR_INSTANCE=$vsRoot"
+    cmake -S source/obs-tally-bridge -B $ObsBuildDir "-DOBS_SOURCE_DIR=$sdk" "-DOBS_IMPORT_DIR=$imports" -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_GENERATOR_INSTANCE=$vsRoot"
     if ($LASTEXITCODE -ne 0) { throw 'Native configure failed' }
-    cmake --build .build-tools/bridge-build --config Release --parallel 1
+    cmake --build $ObsBuildDir --config Release --parallel 1
     if ($LASTEXITCODE -ne 0) { throw 'Native build failed' }
     Push-Location source/hub
     try {
