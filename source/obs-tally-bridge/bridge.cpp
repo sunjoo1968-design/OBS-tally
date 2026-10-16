@@ -144,6 +144,13 @@ struct Graph {
             const char *id = obs_source_get_unversioned_id(source);
             const bool cut = obs_source_get_type(source) == OBS_SOURCE_TYPE_TRANSITION && id && !strcmp(id, "cut_transition");
             const bool fade = obs_source_get_type(source) == OBS_SOURCE_TYPE_TRANSITION && id && !strcmp(id, "fade_transition");
+            if (cut) {
+                // Obtain identity and lifetime in one read. The render thread can
+                // swap endpoints between enumeration and get_active_source().
+                Ref target(obs_transition_get_active_source(source), obs_source_release);
+                if (target) append(target.get(), true);
+                return edges;
+            }
             float time = 0.5f;
             auto active = [&](obs_source_t *child) {
                 if (fade && edges.empty()) time = obs_transition_get_time(source);
@@ -154,10 +161,6 @@ struct Graph {
                 (*static_cast<decltype(active) *>(p))(child);
             }, &active);
             if (fade && edges.size() == 2) { edges[0].visible = time < 1.0f; edges[1].visible = time > 0.0f; }
-            if (cut) {
-                Ref target(obs_transition_get_active_source(source), obs_source_release);
-                if (target) for (auto &edge : edges) edge.visible = edge.child.get() == target.get();
-            }
         }
         return edges;
     }

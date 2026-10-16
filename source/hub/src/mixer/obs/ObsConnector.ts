@@ -235,10 +235,19 @@ class ObsConnector implements Connector {
         this.nativeTimer = setTimeout(async () => {
             this.nativeTimer = null
             const epoch = this.collectionEpoch
+            const programRevision = this.programRevision
+            const previewRevision = this.previewRevision
+            const sourceRevision = this.sourceRevision
             let nextDelay = 100
             try {
                 const response = await this.request(client, 'CallVendorRequest', epoch, {vendorName: 'sunjooan-tally', requestType: 'GetSnapshot'})
                 if (!this.canRequest(client, epoch)) return
+                // A response captured before the latest bus/item event must not
+                // overwrite newer CUT state. Retry without the normal poll wait.
+                if (programRevision !== this.programRevision || previewRevision !== this.previewRevision || sourceRevision !== this.sourceRevision) {
+                    nextDelay = 0
+                    return
+                }
                 this.nativeSnapshot = parseNativeSnapshot(response.responseData)
                 this.setNativeStatus('active')
                 this.publishLinkStatus(readObsLinkStatus(response.responseData))

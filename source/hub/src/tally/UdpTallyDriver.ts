@@ -16,6 +16,8 @@ class UdpTallyDriver {
     container: TallyContainer
     configuration: AppConfiguration
     lastTallyReport: Map<string, Date> = new Map()
+    private pendingPreviews = new Map<string, NodeJS.Timeout>()
+    private confirmedPreviews = new Set<string>()
 
     constructor(configuration: AppConfiguration, container: TallyContainer) {
         this.configuration = configuration
@@ -134,6 +136,30 @@ class UdpTallyDriver {
     }
 
     updateTallyState(tally: UdpTally, programs: ChannelList, previews: ChannelList) {
+        const key = tally.name
+        const preview = this.configuration.getMixerSelection() === 'obs' &&
+            tally.isActive() && CommandCreator.getState(tally, programs, previews) === 'preview'
+        if (!preview) {
+            const pending = this.pendingPreviews.get(key)
+            if (pending) clearTimeout(pending)
+            this.pendingPreviews.delete(key)
+            this.confirmedPreviews.delete(key)
+        } else if (!this.confirmedPreviews.has(key)) {
+            // Confirm only a new green indication. Repeated keep-alives do not
+            // restart the deadline; red/idle/disconnect cancel it immediately.
+            if (!this.pendingPreviews.has(key)) {
+                const timer = setTimeout(() => {
+                    this.pendingPreviews.delete(key)
+                    const current = this.container.get(tally.name, 'udp')
+                    if (current !== tally || this.configuration.getMixerSelection() !== 'obs' ||
+                        !tally.isActive() || CommandCreator.getState(tally, this.container.lastPrograms, this.container.lastPreviews) !== 'preview') return
+                    this.confirmedPreviews.add(key)
+                    this.updateTallyState(tally, this.container.lastPrograms, this.container.lastPreviews)
+                }, 120)
+                this.pendingPreviews.set(key, timer)
+            }
+            return
+        }
         if(tally.isActive() && this.io && this.isListening) {
             const command = CommandCreator.createStateCommand(tally, programs, previews, this.configuration.getTallyConfiguration())
             this.io.send(command, tally.port, tally.address, error => {

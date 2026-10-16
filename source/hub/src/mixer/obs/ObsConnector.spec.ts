@@ -381,4 +381,27 @@ describe('opt-in native OBS tally compatibility', () => {
         expect(tally()).toEqual([null, null])
         expect((connector as any).nativeSnapshot).toBeNull()
     })
+    test('CUT rejects a delayed native snapshot captured before newer bus events', async () => {
+        create(); connector.configuration.setNativeTally(true)
+        const original = first.call.getMockImplementation()!
+        let state = snapshot()
+        let pending: ReturnType<typeof deferred> | null = null
+        first.call.mockImplementation((type, data) => type === 'CallVendorRequest'
+            ? pending ? pending.promise : Promise.resolve({responseData: state}) : original(type, data))
+        await start()
+        pending = deferred()
+        await advance(100)
+        first.emit('CurrentProgramSceneChanged', {sceneName: 'B'})
+        first.emit('CurrentPreviewSceneChanged', {sceneName: 'A'})
+        const before = communicator.notifyProgramPreviewChanged.mock.calls.length
+        pending.resolve({responseData: snapshot()})
+        await flush()
+        expect(communicator.notifyProgramPreviewChanged.mock.calls).toHaveLength(before)
+        state = {...snapshot(['Cam2'], ['B']), previewScenes: [n('A')]}
+        pending = null
+        await advance(0)
+        expect(tally()[0]).toContain('B')
+        expect(tally()[0]).not.toContain('A')
+        expect(tally()[1]).toContain('A')
+    })
 })
