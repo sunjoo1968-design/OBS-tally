@@ -1,3 +1,5 @@
+> OBS33.0.0 정식용 1.7.2-obs33.1 / SunjooAn. OBS32용 기존 배포 유지. [설치 안내](docs/OBS33.md)
+
 # Sunjoo OBS Link Tally
 
 제작자 **SunjooAn** · 버전 **1.6.0-obs.6** · Windows x64

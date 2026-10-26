@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $version = (Get-Content "$root/source/hub/package.json" -Raw | ConvertFrom-Json).version
-if ($version -notmatch '^\d+\.\d+\.\d+-(obs\.\d+|obs33\.rc\d+)$') { throw 'OBS development version expected' }
+if ($version -notmatch '^\d+\.\d+\.\d+-(obs\.\d+|obs33\.(rc)?\d+)$') { throw 'OBS development version expected' }
 $output = Join-Path $root "release/v$version"
 New-Item -ItemType Directory -Force "$output/hub","$output/obs-plugin/obs-plugins/64bit","$output/licenses" | Out-Null
 Copy-Item "$root/source/hub/portable/vtally-server.exe" "$output/hub/vtally-server-obs.exe" -Force

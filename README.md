@@ -1,3 +1,5 @@
+> **OBS33.0.0 정식용 1.7.2-obs33.1 / SunjooAn**: [새 설치·보존 안내](docs/OBS33.md), [검증 결과](docs/OBS33-VALIDATION.md). 기존 OBS32 버전은 유지합니다. 아래 이전 배포 표기는 변경 이력입니다.
+
 > **최신 컷 전환 수정판: SunjooAn · 1.7.1-cutfix.1** — [설치 및 변경 안내](docs/OBS-TALLY-CUTFIX-1.7.1.md). 공통 허브와 OBS 32/33 중 해당 브릿지를 함께 교체합니다. 기존 안정판은 유지합니다.
 
 > **OBS 33 RC1 시험판**: [새 설치 및 호환 안내](docs/OBS33.md). 이전 배포는 OBS 32 Legacy로 보존합니다. 제작자 SunjooAn · 1.7.0-obs33.rc1
