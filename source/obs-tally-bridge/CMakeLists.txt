@@ -24,7 +24,7 @@ set_target_properties(obs-tally-bridge PROPERTIES PREFIX "")
 if(TALLY_OBS_MAJOR STREQUAL "33")
 set(TALLY_PLUGIN_DIR "plugins/obs-tally-bridge")
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/manifest.json" CONTENT
-"{\"name\":\"obs-tally-bridge\",\"id\":\"com.sunjoo.obs-link.obs-tally-bridge\",\"display_name\":\"Sunjoo OBS Link Tally — SunjooAn\",\"version\":\"${TALLY_VERSION}\",\"os_arch\":\"windows-x64\",\"description\":\"SunjooAn / OBS 33.0.0 / native tally bridge\",\"urls\":{}}\n")
+"{\"name\":\"obs-tally-bridge\",\"id\":\"com.sunjoo.obs-link.obs-tally-bridge\",\"display_name\":\"OBS Link Tally\",\"version\":\"${TALLY_VERSION}\",\"os_arch\":\"windows-x64\",\"description\":\"SunjooAn / OBS 33.0.0 / native tally bridge\",\"urls\":{}}\n")
 install(TARGETS obs-tally-bridge RUNTIME DESTINATION "${TALLY_PLUGIN_DIR}" LIBRARY DESTINATION "${TALLY_PLUGIN_DIR}")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/manifest.json" DESTINATION "${TALLY_PLUGIN_DIR}/data")
 else()

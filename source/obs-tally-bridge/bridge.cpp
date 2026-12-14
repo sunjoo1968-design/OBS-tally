@@ -16,8 +16,8 @@
 OBS_DECLARE_MODULE()
 MODULE_EXPORT uint32_t sunjoo_obs_link_contract(void) { return 2; }
 MODULE_EXPORT const char *obs_module_version() { return TALLY_VERSION; }
-MODULE_EXPORT const char *obs_module_name() { return "Sunjoo OBS Link Tally " TALLY_VERSION " · SunjooAn"; }
-MODULE_EXPORT const char *obs_module_description() { return "Sunjoo OBS Link Tally actual visible-source tally · SunjooAn · " TALLY_VERSION; }
+MODULE_EXPORT const char *obs_module_name() { return "OBS Link Tally"; }
+MODULE_EXPORT const char *obs_module_description() { return "OBS Link Tally actual visible-source tally · SunjooAn · " TALLY_VERSION; }
 MODULE_EXPORT const char *obs_module_author() { return "SunjooAn"; }
 using Ref = std::unique_ptr<obs_source_t, decltype(&obs_source_release)>;
 using Data = std::unique_ptr<obs_data_t, decltype(&obs_data_release)>;
@@ -28,6 +28,7 @@ static std::atomic<bool> stopping{false};
 static bool frontendExitSeen = false;
 
 struct Graph {
+    bool directLink = false;
     struct Edge { Ref child; bool visible; int64_t itemId; };
     std::unordered_map<obs_source_t *, std::vector<Edge>> cache;
     std::set<std::string> publicScenes;
@@ -135,6 +136,21 @@ struct Graph {
             Ref ref(obs_source_get_ref(child), obs_source_release);
             if (ref) edges.push_back({std::move(ref), visible, itemId});
         };
+        // The controller returns retained endpoints from this exact bus.
+        // Older modules and ordinary OBS sources use the normal graph below.
+        if (!strcmp(obs_source_get_unversioned_id(source), "camera_mix_hybrid_output")) {
+            calldata_t data{};
+            const bool ok = proc_handler_call(obs_source_get_proc_handler(source), "obs_link_state_v1", &data);
+            Ref a(static_cast<obs_source_t *>(calldata_ptr(&data, "a")), &obs_source_release);
+            Ref b(static_cast<obs_source_t *>(calldata_ptr(&data, "b")), &obs_source_release);
+            calldata_free(&data);
+            if (ok && a) {
+                directLink = true;
+                append(a.get(), true);
+                if (b) append(b.get(), true);
+                return edges;
+            }
+        }
         if (auto *scene = obs_group_or_scene_from_source(source)) {
             obs_scene_enum_items(scene, [](obs_scene_t *, obs_sceneitem_t *item, void *p) {
                 auto &add = *static_cast<decltype(append) *>(p);
@@ -208,7 +224,12 @@ static void snapshotUi(void *param) {
     if (stopping.load(std::memory_order_acquire) || collectionChanging) return;
     for (const char *moduleName : {"camera-mix-hybrid", "obs-multiview-plus"}) {
         auto *module = obs_get_module(moduleName);
-        obs_data_set_string(response, moduleName, module ? obs_get_module_name(module) : "");
+        std::string label = module ? obs_get_module_name(module) : "";
+        if (module && (label == "OBS Link Controller" || label == "OBS Link Multiview")) {
+            auto version = reinterpret_cast<const char *(*)()>(os_dlsym(obs_get_module_lib(module), "obs_module_version"));
+            if (version) label += std::string(" ") + version();
+        }
+        obs_data_set_string(response, moduleName, label.c_str());
         auto contract = module ? reinterpret_cast<uint32_t (*)()>(os_dlsym(obs_get_module_lib(module), "sunjoo_obs_link_contract")) : nullptr;
         obs_data_set_int(response, (std::string(moduleName) + "_contract").c_str(), contract ? contract() : 0);
     }
@@ -268,6 +289,7 @@ static void snapshotUi(void *param) {
         obs_data_set_array(response, "previewViews", pvwViews.get());
         obs_data_set_array(response, "scenes", rows.get());
         obs_data_set_array(response, "programScenes", pgm.get()); obs_data_set_array(response, "previewScenes", pvw.get());
+        obs_data_set_bool(response, "controller_direct", graph.directLink);
         obs_data_set_bool(response, "ready", true);
     } catch (const std::exception &error) { obs_data_set_string(response, "error", error.what()); }
 }
