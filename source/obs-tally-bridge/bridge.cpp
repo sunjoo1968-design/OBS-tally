@@ -16,8 +16,8 @@
 OBS_DECLARE_MODULE()
 MODULE_EXPORT uint32_t sunjoo_obs_link_contract(void) { return 2; }
 MODULE_EXPORT const char *obs_module_version() { return TALLY_VERSION; }
-MODULE_EXPORT const char *obs_module_name() { return "OBS Link Tally"; }
-MODULE_EXPORT const char *obs_module_description() { return "OBS Link Tally actual visible-source tally · SunjooAn · " TALLY_VERSION; }
+MODULE_EXPORT const char *obs_module_name() { return "SJ-Tally"; }
+MODULE_EXPORT const char *obs_module_description() { return "SJ-Tally actual visible-source tally · SunjooAn · " TALLY_VERSION; }
 MODULE_EXPORT const char *obs_module_author() { return "SunjooAn"; }
 using Ref = std::unique_ptr<obs_source_t, decltype(&obs_source_release)>;
 using Data = std::unique_ptr<obs_data_t, decltype(&obs_data_release)>;
@@ -225,7 +225,8 @@ static void snapshotUi(void *param) {
     for (const char *moduleName : {"camera-mix-hybrid", "obs-multiview-plus"}) {
         auto *module = obs_get_module(moduleName);
         std::string label = module ? obs_get_module_name(module) : "";
-        if (module && (label == "OBS Link Controller" || label == "OBS Link Multiview")) {
+        if (module && (label == "OBS Link Controller" || label == "OBS Link Multiview" ||
+                       label == "SJ-Controller" || label == "SJ-Multiview")) {
             auto version = reinterpret_cast<const char *(*)()>(os_dlsym(obs_get_module_lib(module), "obs_module_version"));
             if (version) label += std::string(" ") + version();
         }

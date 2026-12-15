@@ -39,6 +39,7 @@ class ObsConnector implements Connector {
         this.linkStatusKey = key
         this.communicator.emitter?.emit('obs.link-status', value)
     }
+    private nativeRetryMs = 5000
     private nativeInventory = ''
     private stopped = true
     private collectionChanging = false
@@ -222,6 +223,7 @@ class ObsConnector implements Connector {
     }
 
     private clearNative() {
+        this.nativeRetryMs = 5000
         if (this.nativeTimer) clearTimeout(this.nativeTimer)
         this.nativeTimer = null
         this.nativeSnapshot = null
@@ -249,6 +251,7 @@ class ObsConnector implements Connector {
                     return
                 }
                 this.nativeSnapshot = parseNativeSnapshot(response.responseData)
+                this.nativeRetryMs = 500
                 this.setNativeStatus('active')
                 this.publishLinkStatus(readObsLinkStatus(response.responseData))
                 const inventory = JSON.stringify(this.nativeSnapshot.scenes.map(scene => [scene.name, scene.all]))
@@ -261,7 +264,8 @@ class ObsConnector implements Connector {
                 if (!this.canRequest(client, epoch)) return
                 this.nativeSnapshot = null
                 this.nativeInventory = ''
-                nextDelay = 5000
+                nextDelay = this.nativeRetryMs
+                this.nativeRetryMs = Math.min(5000, this.nativeRetryMs * 2)
                 this.setNativeStatus('fallback')
                 this.notifyChanged()
                 this.logRequestError(error)

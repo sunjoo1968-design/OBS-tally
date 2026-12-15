@@ -92,7 +92,7 @@ function ObsSettings(props: ObsSettingsProps) {
                 <FormControlLabel control={<Checkbox checked={nativeTally} onChange={(_, checked) => setNativeTally(checked)} />} label="실제 표시 경로 판정 (Camera MIX / Source Switcher)" />
                 <Typography variant="body2">기존 장면·소스 배정을 유지합니다. OBS Tally Bridge 설치 시 비공개 MIX 경로도 판정하며, 미연결 시 기존 방식으로 동작합니다.</Typography>
                 <Typography variant="body2">연동 상태: {nativeLabels[nativeStatus] || nativeLabels.waiting} (저장된 설정 기준)</Typography>
-                <Typography variant="subtitle2">Sunjoo OBS Link 연결·버전</Typography>
+                <Typography variant="subtitle2">SJ-Tally 연결·버전</Typography>
                 <Typography variant="body2">OBS 연결: {linkStatus?.connected ? '연결됨' : '연결 대기 / 미연결'}</Typography>
                 <Typography variant="body2">Tally 허브: {APP_VERSION}</Typography>
                 {linkStatus && <>

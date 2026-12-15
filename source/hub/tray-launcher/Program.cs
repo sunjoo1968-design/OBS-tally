@@ -70,7 +70,7 @@ internal sealed class TrayContext : ApplicationContext
         );
 
         var menu = new ContextMenuStrip();
-        menu.Items.Add("Open vTally Hub", null, (_, _) => Program.OpenBrowser(HubUrl));
+        menu.Items.Add("Open SJ-Tally", null, (_, _) => Program.OpenBrowser(HubUrl));
         menu.Items.Add("Restart Hub", null, (_, _) => RestartServer());
         menu.Items.Add(new ToolStripSeparator());
         autoStartMenuItem = new ToolStripMenuItem("Start with Windows")
@@ -121,13 +121,13 @@ internal sealed class TrayContext : ApplicationContext
         };
         menu.Items.Add(confirmExitMenuItem);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add($"SunjooAn · v{Program.AppVersion}", null, (_, _) => MessageBox.Show($"Sunjoo OBS Link Tally · SunjooAn · v{Program.AppVersion}", "About Sunjoo OBS Link Tally"));
+        menu.Items.Add($"SunjooAn · v{Program.AppVersion}", null, (_, _) => MessageBox.Show($"SJ-Tally · SunjooAn · v{Program.AppVersion}", "About SJ-Tally"));
         menu.Items.Add("Exit", null, (_, _) => ExitTray());
 
         trayIcon = new NotifyIcon
         {
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application,
-            Text = $"Sunjoo OBS Link Tally · SunjooAn · {Program.AppVersion}",
+            Text = $"SJ-Tally · SunjooAn · {Program.AppVersion}",
             ContextMenuStrip = menu,
             Visible = true
         };

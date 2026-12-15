@@ -352,6 +352,25 @@ describe('opt-in native OBS tally compatibility', () => {
         expect(tally()[1]).toContain('obs-source:Cam2')
         await advance(100); expect(tally()[0]).toContain('obs-source:Cam1')
     })
+    test('recover a previously active bridge quickly and back off on repeated errors', async () => {
+        create(); connector.configuration.setNativeTally(true)
+        const original = first.call.getMockImplementation()!
+        let calls = 0
+        first.call.mockImplementation((type, data) => {
+            if (type !== 'CallVendorRequest') return original(type, data)
+            ++calls
+            if (calls === 1 || calls === 4) return Promise.resolve({responseData: snapshot(['Cam1'])})
+            return Promise.reject(new Error('Temporary bridge failure'))
+        })
+        await start()
+        await advance(100); expect(calls).toBe(2)
+        await advance(499); expect(calls).toBe(2)
+        await advance(1); expect(calls).toBe(3)
+        await advance(999); expect(calls).toBe(3)
+        await advance(1); expect(calls).toBe(4)
+        await advance(100); expect(calls).toBe(5)
+        await advance(500); expect(calls).toBe(6)
+    })
     test('missing bridge keeps legacy tally and retries slowly', async () => {
         create(); connector.configuration.setNativeTally(true)
         const original = first.call.getMockImplementation()!
