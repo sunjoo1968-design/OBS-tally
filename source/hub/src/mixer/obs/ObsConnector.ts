@@ -39,6 +39,19 @@ class ObsConnector implements Connector {
         this.linkStatusKey = key
         this.communicator.emitter?.emit('obs.link-status', value)
     }
+    private nativeBusy = false
+    private inventoryDue = 0
+    private lastSuccess = 0
+    private lastReport = 0
+    private failures = 0
+
+    private requestBusRefresh(client: OBSWebSocket) {
+        if (this.nativeStatus !== 'active' || this.nativeBusy || !this.canRequest(client)) return
+        if (this.nativeTimer) clearTimeout(this.nativeTimer)
+        this.nativeTimer = null
+        this.scheduleNative(client, 0)
+    }
+
     private nativeRetryMs = 5000
     private nativeInventory = ''
     private stopped = true
@@ -100,18 +113,22 @@ class ObsConnector implements Connector {
         client.on('CurrentProgramSceneChanged', data => {
             if (!this.canRequest(client)) return
             this.programRevision++
+            this.requestBusRefresh(client)
             this.programScenes = [data.sceneName]
             this.notifyChanged()
         })
         client.on('CurrentPreviewSceneChanged', data => {
             if (!this.canRequest(client)) return
             this.previewRevision++
+            this.requestBusRefresh(client)
             this.previewScenes = [data.sceneName]
             this.notifyChanged()
         })
         const refresh = () => {
             if (!this.canRequest(client)) return
             this.sourceRevision++
+            this.inventoryDue = 0
+            this.requestBusRefresh(client)
             this.scheduleSceneRefresh()
         }
         client.on('SceneListChanged', refresh)
@@ -216,13 +233,15 @@ class ObsConnector implements Connector {
     }
 
     private setNativeStatus(status: string) {
-        if (status !== 'active') this.publishLinkStatus({state: status, bridge: '확인 대기', controller: '확인 대기', multiview: '확인 대기'})
+        if (status !== 'active') this.publishLinkStatus({state: status, lastSuccess: this.lastSuccess, failures: this.failures, bridge: '확인 대기', controller: '확인 대기', multiview: '확인 대기'})
         if (this.nativeStatus === status) return
         this.nativeStatus = status
         this.communicator.emitter?.emit('obs.native-status', status)
     }
 
     private clearNative() {
+        this.nativeBusy = false
+        this.inventoryDue = this.lastReport = this.lastSuccess = this.failures = 0
         this.nativeRetryMs = 5000
         if (this.nativeTimer) clearTimeout(this.nativeTimer)
         this.nativeTimer = null
@@ -232,17 +251,22 @@ class ObsConnector implements Connector {
     }
 
     private scheduleNative(client: OBSWebSocket, delay = 100) {
-        if (!this.configuration.getNativeTally() || !this.canRequest(client) || this.nativeTimer) return
+        if (!this.configuration.getNativeTally() || !this.canRequest(client) || this.nativeTimer || this.nativeBusy) return
         if (this.nativeStatus === 'disabled') this.setNativeStatus('waiting')
         this.nativeTimer = setTimeout(async () => {
             this.nativeTimer = null
             const epoch = this.collectionEpoch
+            this.nativeBusy = true
+            const started = Date.now()
             const programRevision = this.programRevision
             const previewRevision = this.previewRevision
             const sourceRevision = this.sourceRevision
             let nextDelay = 100
             try {
-                const response = await this.request(client, 'CallVendorRequest', epoch, {vendorName: 'sunjooan-tally', requestType: 'GetSnapshot'})
+                const previous = this.nativeSnapshot
+                const compact = previous?.programViews && previous.previewViews && started < this.inventoryDue
+                const response = await this.request(client, 'CallVendorRequest', epoch, {vendorName: 'sunjooan-tally', requestType: 'GetSnapshot',
+                    ...(compact ? {requestData: {busOnly: true}} : {})})
                 if (!this.canRequest(client, epoch)) return
                 // A response captured before the latest bus/item event must not
                 // overwrite newer CUT state. Retry without the normal poll wait.
@@ -250,10 +274,26 @@ class ObsConnector implements Connector {
                     nextDelay = 0
                     return
                 }
-                this.nativeSnapshot = parseNativeSnapshot(response.responseData)
+                const data = response.responseData
+                if (data?.busOnly === true && !compact) throw new Error("Missing full OBS inventory")
+                if (data?.busOnly === true && ( !previous || data.collection !== previous.collection ||
+                    !Array.isArray(data.programViews) || !Array.isArray(data.previewViews))) {
+                    this.inventoryDue = 0
+                    nextDelay = 0
+                    return
+                }
+                this.nativeSnapshot = parseNativeSnapshot(data, data?.busOnly ? previous : null)
+                if (!data.busOnly) this.inventoryDue = Date.now() + 2000
+                this.lastSuccess = Date.now()
+                this.failures = 0
                 this.nativeRetryMs = 500
                 this.setNativeStatus('active')
-                this.publishLinkStatus(readObsLinkStatus(response.responseData))
+                if (!this.lastReport || this.lastSuccess - this.lastReport >= 1000) {
+                    this.lastReport = this.lastSuccess
+                    this.publishLinkStatus({...readObsLinkStatus(data), lastSuccess: this.lastSuccess,
+                        latencyMs: this.lastSuccess - started, failures: 0, busOnly: data.busOnly === true})
+                }
+                if (data.busOnly) { this.notifyChanged(); return }
                 const inventory = JSON.stringify(this.nativeSnapshot.scenes.map(scene => [scene.name, scene.all]))
                 if (inventory !== this.nativeInventory) {
                     this.nativeInventory = inventory
@@ -266,11 +306,16 @@ class ObsConnector implements Connector {
                 this.nativeInventory = ''
                 nextDelay = this.nativeRetryMs
                 this.nativeRetryMs = Math.min(5000, this.nativeRetryMs * 2)
+                this.lastReport = 0
+                ++this.failures
                 this.setNativeStatus('fallback')
                 this.notifyChanged()
                 this.logRequestError(error)
             } finally {
-                if (this.canRequest(client, epoch)) this.scheduleNative(client, nextDelay)
+                if (this.canRequest(client, epoch)) {
+                    this.nativeBusy = false
+                    this.scheduleNative(client, nextDelay)
+                }
             }
         }, delay)
     }

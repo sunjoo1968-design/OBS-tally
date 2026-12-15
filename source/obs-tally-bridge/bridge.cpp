@@ -248,7 +248,8 @@ static void snapshotUi(void *param) {
         Array rows(obs_data_array_create(), obs_data_array_release);
         for (size_t i = 0; i < scenes.list.sources.num; ++i)
             graph.publicScenes.insert(obs_source_get_name(scenes.list.sources.array[i]));
-        for (size_t i = 0; i < scenes.list.sources.num; ++i) {
+        const bool busOnly = obs_data_get_bool(response, "busOnly");
+        for (size_t i = 0; !busOnly && i < scenes.list.sources.num; ++i) {
             auto *root = scenes.list.sources.array[i];
             std::string name = obs_source_get_name(root); graph.publicScenes.insert(name);
             auto visible = graph.visible(root);
@@ -294,11 +295,12 @@ static void snapshotUi(void *param) {
         obs_data_set_bool(response, "ready", true);
     } catch (const std::exception &error) { obs_data_set_string(response, "error", error.what()); }
 }
-static void snapshot(obs_data_t *, obs_data_t *response, void *) {
+static void snapshot(obs_data_t *request, obs_data_t *response, void *) {
     if (stopping.load(std::memory_order_acquire)) {
         obs_data_set_bool(response, "ready", false); return;
     }
     // The vendor request worker waits until all borrowed frontend values have been captured.
+    obs_data_set_bool(response, "busOnly", request && obs_data_get_bool(request, "busOnly"));
     obs_queue_task(OBS_TASK_UI, snapshotUi, response, true);
 }
 static void frontendEvent(enum obs_frontend_event event, void *) {

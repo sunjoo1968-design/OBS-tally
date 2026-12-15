@@ -1,6 +1,6 @@
 export type NativeScene = {name: string, all: string[], visible: string[]}
 export type NativeSnapshot = {collection: string, scenes: NativeScene[], programScenes: string[], previewScenes: string[], programViews?: NativeScene[], previewViews?: NativeScene[]}
-export function parseNativeSnapshot(value: any): NativeSnapshot {
+export function parseNativeSnapshot(value: any, previous: NativeSnapshot | null = null): NativeSnapshot {
     if (!value || value.protocol !== 1 || value.ready !== true || typeof value.collection !== 'string') throw new Error('OBS Tally Bridge is unavailable')
     const names = (items: any, limit: number): string[] => {
         if (!Array.isArray(items) || items.length > limit) throw new Error('Invalid native tally list')
@@ -11,8 +11,11 @@ export function parseNativeSnapshot(value: any): NativeSnapshot {
         return Array.from(new Set(result)).sort()
     }
     if (!Array.isArray(value.scenes) || value.scenes.length > 512) throw new Error('Invalid native tally scenes')
-    const sceneNames = new Set<string>()
-    const scenes = value.scenes.map((item: any) => {
+    if (value.busOnly && (!previous || previous.collection !== value.collection || !Array.isArray(value.programViews) || !Array.isArray(value.previewViews)))
+        throw new Error('Missing inventory for bus update')
+    const cached = value.busOnly ? previous?.scenes : undefined
+    const sceneNames = new Set<string>(cached?.map(scene => scene.name))
+    const scenes = cached || value.scenes.map((item: any) => {
         const name = names([item], 1)[0]
         if (sceneNames.has(name)) throw new Error('Duplicate native tally scene')
         sceneNames.add(name)

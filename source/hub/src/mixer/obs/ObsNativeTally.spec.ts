@@ -10,3 +10,14 @@ test('oversized source list rejects', () => {
     const data = valid(); data.scenes[0].all = Array(8193).fill({name: 'Camera'})
     expect(() => parseNativeSnapshot(data)).toThrow()
 })
+
+test('bus-only update uses only matching inventories and keeps current visibility', () => {
+    const previous = parseNativeSnapshot(valid())
+    const update = {...valid(), busOnly: true, scenes: [], programViews: [{name: '__proto__', visible: [{name: 'new'}]}], previewViews: []}
+    const next = parseNativeSnapshot(update, previous)
+    expect(next.scenes).toBe(previous.scenes)
+    expect(next.programViews![0].visible).toEqual(['new'])
+    expect(() => parseNativeSnapshot(update)).toThrow()
+    expect(() => parseNativeSnapshot({...update, collection: 'Other'}, previous)).toThrow()
+    expect(() => parseNativeSnapshot({...update, programViews: undefined}, previous)).toThrow()
+})

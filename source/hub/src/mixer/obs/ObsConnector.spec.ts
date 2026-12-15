@@ -352,6 +352,27 @@ describe('opt-in native OBS tally compatibility', () => {
         expect(tally()[1]).toContain('obs-source:Cam2')
         await advance(100); expect(tally()[0]).toContain('obs-source:Cam1')
     })
+    test('coalesce bus events without waiting for a poll and refresh the inventory on edits', async () => {
+        create(); connector.configuration.setNativeTally(true)
+        const original = first.call.getMockImplementation()!
+        const requests: boolean[] = []
+        first.call.mockImplementation((type, data) => {
+            if (type !== 'CallVendorRequest') return original(type, data)
+            const busOnly = Boolean((data as any)?.requestData?.busOnly)
+            requests.push(busOnly)
+            const state = snapshot()
+            return Promise.resolve({responseData: {...state, busOnly, scenes: busOnly ? [] : state.scenes,
+                programViews: [{name: 'A', visible: [n('Cam1')]}], previewViews: []}})
+        })
+        await start()
+        first.emit('CurrentProgramSceneChanged', {sceneName: 'A'})
+        first.emit('CurrentPreviewSceneChanged', {sceneName: 'B'})
+        await advance(0)
+        expect(requests).toEqual([false, true])
+        first.emit('SceneItemCreated', {})
+        await advance(0)
+        expect(requests).toEqual([false, true, false])
+    })
     test('recover a previously active bridge quickly and back off on repeated errors', async () => {
         create(); connector.configuration.setNativeTally(true)
         const original = first.call.getMockImplementation()!

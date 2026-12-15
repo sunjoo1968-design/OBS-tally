@@ -97,6 +97,16 @@ function ObsSettings(props: ObsSettingsProps) {
                 <Typography variant="body2">Tally 허브: {APP_VERSION}</Typography>
                 {linkStatus && <>
                     <Typography variant="body2">{linkStatus.compatibility || '연결 확인 대기'}</Typography>
+                    <Typography variant="body2">마지막 정상 수신 {linkStatus.lastSuccess ? new Date(linkStatus.lastSuccess).toLocaleTimeString() : '대기 중'} · 연속 오류 {linkStatus.failures || 0}회</Typography>
+                    {linkStatus.latencyMs !== undefined && <Typography variant="body2">브리지 응답 {linkStatus.latencyMs} ms · {linkStatus.busOnly ? '출력 경로' : '전체 목록'}</Typography>}
+                    <button type="button" onClick={() => {
+                        const blob = new Blob([JSON.stringify({version: APP_VERSION, time: new Date().toISOString(), status: linkStatus}, null, 2)], {type: 'application/json'})
+                        const link = document.createElement('a')
+                        link.href = URL.createObjectURL(blob)
+                        link.download = 'SJ-Tally-status.json'
+                        link.click()
+                        setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+                    }}>진단 상태 저장</button>
                     <Typography variant="body2">OBS Tally: {linkStatus.bridge}</Typography>
                     <Typography variant="body2">Controller: {linkStatus.controller}</Typography>
                     <Typography variant="body2">Multiview: {linkStatus.multiview}</Typography>
