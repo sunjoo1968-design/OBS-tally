@@ -362,7 +362,7 @@ describe('opt-in native OBS tally compatibility', () => {
             requests.push(busOnly)
             const state = snapshot()
             return Promise.resolve({responseData: {...state, busOnly, scenes: busOnly ? [] : state.scenes,
-                programViews: [{name: 'A', visible: [n('Cam1')]}], previewViews: []}})
+                programViews: [{name: 'A', visible: [n('Cam1')]}], previewViews: [{name:'B',visible:[n('Cam2')]}]}})
         })
         await start()
         first.emit('CurrentProgramSceneChanged', {sceneName: 'A'})

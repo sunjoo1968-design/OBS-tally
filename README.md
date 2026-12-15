@@ -1,6 +1,8 @@
 # SJ-Tally
 
-SunjooAn · v1.8.0-obs.3 · OBS 33 전용 · Windows x64
+SunjooAn · v1.8.0-obs.4 · OBS 33 전용 · Windows x64
+
+프로그램·프리뷰 장면과 실제 표시 경로가 일치하지 않는 응답을 거부하고 기존 OBS 조회로 복귀합니다.
 
 버스 변경 즉시 조회, 장면 목록 분리 및 연결 진단 내보내기를 지원합니다.
 

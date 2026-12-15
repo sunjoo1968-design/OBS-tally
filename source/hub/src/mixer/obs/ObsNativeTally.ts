@@ -35,5 +35,14 @@ export function parseNativeSnapshot(value: any, previous: NativeSnapshot | null 
         })
     }
     const programViews = views(value.programViews), previewViews = views(value.previewViews)
+    // Legacy bridges omit both views. Never combine a partial bus with another frame.
+    if (programViews || previewViews) {
+        const matches = (roots: string[], rows?: NativeScene[]) => {
+            const expected = new Set(roots)
+            return rows && rows.length === expected.size && rows.every(row => expected.has(row.name))
+        }
+        if (!matches(programScenes, programViews) || !matches(previewScenes, previewViews))
+            throw new Error('Inconsistent native tally bus views')
+    }
     return {collection: value.collection, scenes, programScenes, previewScenes, programViews, previewViews}
 }

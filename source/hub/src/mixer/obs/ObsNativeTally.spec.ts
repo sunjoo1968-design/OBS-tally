@@ -21,3 +21,10 @@ test('bus-only update uses only matching inventories and keeps current visibilit
     expect(() => parseNativeSnapshot({...update, collection: 'Other'}, previous)).toThrow()
     expect(() => parseNativeSnapshot({...update, programViews: undefined}, previous)).toThrow()
 })
+
+test('rejects a missing or swapped program bus before updating lamps', () => {
+    const base = valid()
+    expect(() => parseNativeSnapshot({...base, programViews: [], previewViews: []})).toThrow()
+    expect(() => parseNativeSnapshot({...base, scenes: [...base.scenes, {name: 'B', all: [], visible: []}],
+        programViews: [{name: 'B', visible: []}], previewViews: []})).toThrow()
+})
