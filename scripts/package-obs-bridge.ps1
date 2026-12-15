@@ -3,8 +3,8 @@ $tallyBridgeRoot = Split-Path $PSScriptRoot -Parent
 $tallyBridgeVersion = (Get-Content -LiteralPath (Join-Path $tallyBridgeRoot 'source/hub/package.json') -Raw | ConvertFrom-Json).version
 if ($tallyBridgeVersion -notmatch '^[0-9A-Za-z.-]+$') { throw 'Invalid version' }
 $tallyBridgePackage = Join-Path $tallyBridgeRoot "release/obs-tally-bridge-$tallyBridgeVersion-hybrid-fix"
-New-Item -ItemType Directory -Force "$tallyBridgePackage/obs-plugins/64bit", "$tallyBridgePackage/source/obs-tally-bridge/vendor", "$tallyBridgePackage/source/hub" | Out-Null
-Copy-Item -LiteralPath (Join-Path $tallyBridgeRoot '.build-tools/bridge-build/Release/obs-tally-bridge.dll') -Destination "$tallyBridgePackage/obs-plugins/64bit" -Force
+New-Item -ItemType Directory -Force "$tallyBridgePackage/plugins/sj-tally", "$tallyBridgePackage/source/obs-tally-bridge/vendor", "$tallyBridgePackage/source/hub" | Out-Null
+Copy-Item -LiteralPath (Join-Path $tallyBridgeRoot '.build-tools/bridge-build/Release/sj-tally.dll') -Destination "$tallyBridgePackage/plugins/sj-tally" -Force
 Copy-Item -LiteralPath (Join-Path $tallyBridgeRoot 'docs/OBS_HYBRID_TALLY_FIX.md') -Destination "$tallyBridgePackage/README.md" -Force
 foreach ($tallyBridgeFile in @('bridge.cpp','CMakeLists.txt','LICENSE','README.md')) {
   Copy-Item -LiteralPath (Join-Path $tallyBridgeRoot "source/obs-tally-bridge/$tallyBridgeFile") -Destination "$tallyBridgePackage/source/obs-tally-bridge" -Force

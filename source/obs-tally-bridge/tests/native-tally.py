@@ -10,7 +10,7 @@ binary=Path(r'C:\Program Files\obs-studio\bin\64bit')
 directory=os.add_dll_directory(str(binary))
 os.chdir(binary)
 lib=C.CDLL(str(binary/'obs.dll'))
-bridge=C.CDLL(str(root/'.build-tools/bridge-build/Release/obs-tally-bridge.dll'))
+bridge=C.CDLL(str(root/'.build-tools/bridge-build/Release/sj-tally.dll'))
 P=C.c_void_p
 def api(name,result,*args):
     f=getattr(lib,name); f.restype=result; f.argtypes=list(args); return f

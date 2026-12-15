@@ -223,7 +223,8 @@ static void snapshotUi(void *param) {
     obs_data_set_bool(response, "ready", false);
     if (stopping.load(std::memory_order_acquire) || collectionChanging) return;
     for (const char *moduleName : {"camera-mix-hybrid", "obs-multiview-plus"}) {
-        auto *module = obs_get_module(moduleName);
+        auto *module = obs_get_module(std::string(moduleName) == "camera-mix-hybrid" ? "sj-controller" : "sj-multiview");
+        if (!module) module = obs_get_module(moduleName); // Keep existing contract keys during migration.
         std::string label = module ? obs_get_module_name(module) : "";
         if (module && (label == "OBS Link Controller" || label == "OBS Link Multiview" ||
                        label == "SJ-Controller" || label == "SJ-Multiview")) {

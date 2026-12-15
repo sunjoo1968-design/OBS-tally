@@ -22,11 +22,13 @@ target_compile_definitions(obs-tally-bridge PRIVATE TALLY_VERSION="${TALLY_VERSI
 target_compile_options(obs-tally-bridge PRIVATE /W4 /utf-8 /permissive-)
 set_target_properties(obs-tally-bridge PROPERTIES PREFIX "")
 if(TALLY_OBS_MAJOR STREQUAL "33")
-set(TALLY_PLUGIN_DIR "plugins/obs-tally-bridge")
+set(TALLY_PLUGIN_DIR "plugins/sj-tally")
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/manifest.json" CONTENT
-"{\"name\":\"obs-tally-bridge\",\"id\":\"com.sunjoo.obs-link.obs-tally-bridge\",\"display_name\":\"SJ-Tally\",\"version\":\"${TALLY_VERSION}\",\"os_arch\":\"windows-x64\",\"description\":\"SunjooAn / OBS 33.0.0 / native tally bridge\",\"urls\":{}}\n")
+"{\"name\":\"sj-tally\",\"id\":\"com.sunjoo.obs-link.obs-tally-bridge\",\"display_name\":\"SJ-Tally\",\"version\":\"${TALLY_VERSION}\",\"os_arch\":\"windows-x64\",\"description\":\"SunjooAn / OBS 33.0.0 / native tally bridge\",\"urls\":{}}\n")
 install(TARGETS obs-tally-bridge RUNTIME DESTINATION "${TALLY_PLUGIN_DIR}" LIBRARY DESTINATION "${TALLY_PLUGIN_DIR}")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/manifest.json" DESTINATION "${TALLY_PLUGIN_DIR}/data")
 else()
 install(TARGETS obs-tally-bridge RUNTIME DESTINATION obs-plugins/64bit LIBRARY DESTINATION obs-plugins/64bit)
 endif()
+
+set_target_properties(obs-tally-bridge PROPERTIES OUTPUT_NAME sj-tally)
