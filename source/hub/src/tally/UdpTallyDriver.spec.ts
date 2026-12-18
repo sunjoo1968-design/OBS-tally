@@ -34,6 +34,18 @@ describe('OBS listener CUT preview confirmation', () => {
         driver = new UdpTallyDriver(configuration, container)
     })
     afterEach(() => { jest.clearAllTimers(); jest.useRealTimers(); jest.restoreAllMocks() })
+    test('reconnect preserves assignment and cancels previous preview', () => {
+        tally.channelId='CAM'
+        container.getOrCreate=()=>tally
+        container.update=jest.fn()
+        update('preview')
+        ;(driver as any).tallyReported('CAM',{address:'192.168.0.10',port:7411})
+        expect(container.update).toHaveBeenCalledWith(tally)
+        expect(tally.channelId).toBe('CAM')
+        expect(tally.lastReportMs).toBeGreaterThan(0)
+        jest.advanceTimersByTime(150)
+        expect(socket.send).not.toHaveBeenCalled()
+    })
     test('brief green then CUT sends red immediately without sending green', () => {
         update('preview'); jest.advanceTimersByTime(40); update('on-air')
         expect(socket.send.mock.calls.map((call: any) => call[0])).toEqual(['on-air'])

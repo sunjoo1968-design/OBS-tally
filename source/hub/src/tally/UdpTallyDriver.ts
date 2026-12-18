@@ -105,6 +105,7 @@ class UdpTallyDriver {
         socket.on('listening', () => {
             if (this.io !== socket) return
             this.isListening = true
+            this.container.getUdpTallies().filter(t=>t.isActive()).forEach(t=>this.updateTallyState(t,this.container.lastPrograms,this.container.lastPreviews))
             const address = socket.address()
             console.log(`Listening for Tallies on ${address.address}:${address.port}`)
         })
@@ -121,6 +122,7 @@ class UdpTallyDriver {
     private tallyReported(tallyName: string, rinfo: dgram.RemoteInfo) {
         this.lastTallyReport.set(tallyName, new Date())
         let tally = this.container.getOrCreate(tallyName, "udp") as UdpTally
+        const previousReport=tally.lastReportMs || 0
         const oldState = tally.state
         const oldAddress = tally.address
         const oldPort = tally.port
@@ -130,7 +132,15 @@ class UdpTallyDriver {
         tally.port = rinfo.port
 
         if (oldState !== tally.state || oldAddress !== tally.address || oldPort !== tally.port) {
+            const pending=this.pendingPreviews.get(tallyName)
+            if(pending) clearTimeout(pending)
+            this.pendingPreviews.delete(tallyName)
+            this.confirmedPreviews.delete(tallyName)
+            tally.lastReportMs=Date.now()
             this.container.update(tally)
+        } else if(Date.now()-previousReport>=2000) {
+            tally.lastReportMs=Date.now()
+            this.container.emitter.emit('tally.changed',tally)
         }
         return tally
     }

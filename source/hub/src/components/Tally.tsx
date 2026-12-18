@@ -121,6 +121,7 @@ type TallyProps = {
 }
 
 function Tally({ tally, className }: TallyProps) {
+    const [rtt,setRtt]=React.useState('')
     const channels = useChannels()
     const [programs, previews] = useProgramPreview()
     const classes = useStyles()
@@ -184,6 +185,12 @@ function Tally({ tally, className }: TallyProps) {
                 <div className={classes.tallyFootItem}><span className={classes.connectionDot} />{connectionState}</div>
                 {connectionAddress && <div className={classes.connectionAddress}>{connectionAddress}</div>}
             </div>
+            {tally.isUdpTally() && <div style={{padding:"5px 8px",fontSize:12}}>
+                {tally.lastReportMs ? "수신 "+new Date(tally.lastReportMs).toLocaleTimeString() : "수신 대기"}
+                <button disabled={!tally.isConnected()} onClick={()=>{if(window.confirm(tally.name+" 테스트 점등을 실행할까요?"))socket.emit('tally.highlight',tally.name,tally.type)}}>테스트 점등</button>
+                <button disabled={!tally.isConnected()} onClick={()=>{setRtt("측정 중");socket.emit('tally.latency',tally.name,(v:string)=>setRtt(v))}}>지연 측정</button>
+                {tally.isConnected() && rtt && <span> RTT {rtt}</span>}
+            </div>}
         </Paper>
     </>)
 }

@@ -1,5 +1,8 @@
 // set NODE_ENV from argument to enable portability to windows
 import yargs from 'yargs'
+import { execFile } from 'child_process'
+import { isIPv4 } from 'net'
+const measurements = new Map<string,number>()
 
 import TallyContainer from './tally/TallyContainer'
 import UdpTallyDriver from './tally/UdpTallyDriver'
@@ -257,6 +260,22 @@ io.on('connection', (socket: ServerSideSocket) => {
   })
   socket.on('tally.patch.channels', (tallyName, tallyType, channelIds, channelMatchMode) => {
     myTallyContainer.patchChannels(tallyName, tallyType, channelIds, channelMatchMode)
+  })
+  socket.on('tally.latency', (name:string, reply:(result:string)=>void) => {
+    if(typeof reply!=='function'||typeof name!=='string')return
+    const target=myTallyContainer.get(name,'udp')
+    if(!target || !target.isUdpTally() || !target.isConnected() || !target.address || !target.lastReportMs ||
+        Date.now()-target.lastReportMs>30000)return reply("미연결")
+    const ip=target.address
+    if(!isIPv4(ip)||! /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip))return reply("로컬망 전용")
+    if(Date.now()-(measurements.get(ip)||0)<3000)return reply("잠시 후 재시도")
+    measurements.set(ip,Date.now())
+    setTimeout(()=>measurements.delete(ip),3000)
+    execFile(path.join(process.env.SystemRoot||'C:\\Windows','System32','PING.EXE'),['-4','-n','1','-w','900',ip],
+      {windowsHide:true,timeout:2000},(error,out)=>{
+        const match=out.match(/[=<]\s*(\d+)\s*ms/i)
+        reply(!error&&match&&target.address===ip&&target.isConnected()?match[0].replace('=',''):"측정 불가")
+      })
   })
   socket.on('tally.highlight', (tallyName, tallyType) => {
     myTallyContainer.highlight(tallyName, tallyType)

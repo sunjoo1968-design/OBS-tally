@@ -37,6 +37,7 @@ export interface UdpTallyObjectType extends TallyObjectType {
     address?: string
     port?: number
     state: ConnectionState
+    lastReportMs?: number
 }
 
 export interface WebTallyObjectType extends TallyObjectType {
@@ -207,6 +208,7 @@ export class UdpTally extends Tally {
     address?: string
     port?: number
     state: ConnectionState
+    lastReportMs?: number
     readonly type = "udp"
 
     constructor(name: string, channelId?: string, address?: string, port?: number, state: ConnectionState = ConnectionState.DISCONNECTED) {
@@ -235,6 +237,7 @@ export class UdpTally extends Tally {
             address: this.address,
             port: this.port,
             state: this.state,
+            lastReportMs: this.lastReportMs,
         }
     }
     static fromJson(valueObject: UdpTallyObjectType) {
@@ -245,6 +248,7 @@ export class UdpTally extends Tally {
             valueObject.port,
             valueObject.state
         )
+        tally.lastReportMs = valueObject.lastReportMs
         tally.setPatchChannels(valueObject.channelIds || (valueObject.channelId ? [valueObject.channelId] : []), valueObject.channelMatchMode)
         tally.configuration.fromJson(valueObject)
         return tally

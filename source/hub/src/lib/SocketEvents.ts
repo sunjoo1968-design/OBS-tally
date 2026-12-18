@@ -52,6 +52,7 @@ export interface ClientSentEvents {
 
     'tally.patch': (tallyName: string, tallyType: TallyType, channelId: string|null) => void
     'tally.patch.channels': (tallyName: string, tallyType: TallyType, channelIds: string[], channelMatchMode: ChannelMatchMode) => void
+    'tally.latency': (name: string, reply: (result: string) => void) => void
     'tally.highlight': (tallyName: string, tallyType: TallyType) => void
     'tally.remove': (tallyName: string, tallyType: TallyType) => void
     'tally.create': (tallyName: string, channelId?: string) => void

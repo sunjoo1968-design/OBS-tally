@@ -1,9 +1,11 @@
-> SJ-Tally 1.8.0-obs.4 · SunjooAn · OBS 33 Windows x64 · 패키지 sj1
+> SJ-Tally 1.9.0 · SunjooAn · OBS 33 Windows x64 · 패키지 sj1
+
+카메라 카드에서 연결 여부, 마지막 수신 시각과 채널 배정을 확인하세요. 장치가 다시 보고하면 주소와 점등 상태를 갱신합니다. 테스트 점등은 방송 전 확인용입니다. 지연 측정은 연결된 장치의 로컬망 ICMP 왕복 시간으로, LED가 실제로 켜질 때까지 걸리는 시간과 다릅니다. ICMP 차단 시 측정 불가로 표시됩니다. 펌웨어와 기존 UDP 패킷은 유지합니다.
 > 설치 위치는 plugins/sj-tally/sj-tally.dll 입니다. 이전 obs-tally-bridge 폴더와 중복 설치하지 마세요. sj1 ZIP의 Install-SJ33.ps1로 이전합니다. 아래 과거 배포 경로보다 이 안내를 우선합니다.
 
 # SJ-Tally
 
-SunjooAn · v1.8.0-obs.4 · OBS 33 전용 · Windows x64
+SunjooAn · v1.9.0 · OBS 33 전용 · Windows x64
 
 프로그램·프리뷰 장면과 실제 표시 경로가 일치하지 않는 응답을 거부하고 기존 OBS 조회로 복귀합니다.
 
