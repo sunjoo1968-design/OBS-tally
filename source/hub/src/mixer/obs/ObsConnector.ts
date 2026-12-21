@@ -50,6 +50,9 @@ class ObsConnector implements Connector {
         this.linkStatusKey = key
         this.communicator.emitter?.emit('obs.link-status', value)
     }
+    private eventRevision = 0
+    private busRevision = -1
+    private pulseAt = 0
     private nativeBusy = false
     private inventoryDue = 0
     private lastSuccess = 0
@@ -123,6 +126,18 @@ class ObsConnector implements Connector {
         client.on('ConnectionError', error => this.failConnection(client, error))
         client.on('ConnectionClosed', error => this.failConnection(client, error))
         client.on('ExitStarted', () => this.failConnection(client, new Error('OBS is shutting down.')))
+        client.on('VendorEvent', event => {
+            if (!this.canRequest(client) || this.busRevision < 0 || event.vendorName !== 'sunjooan-tally' ||
+                event.eventType !== 'BusRevision') return
+            const rev = (event.eventData as any)?.revision
+            if (!Number.isSafeInteger(rev) || rev < this.busRevision) return
+            this.pulseAt = Date.now()
+            if (rev > this.busRevision) {
+                // Invalidate even a pending snapshot captured before this notification.
+                this.eventRevision++
+                this.requestBusRefresh(client)
+            }
+        })
         client.on('CurrentProgramSceneChanged', data => {
             if (!this.canRequest(client)) return
             this.programRevision++
@@ -224,7 +239,7 @@ class ObsConnector implements Connector {
             this.configuration.getPassword() || undefined,
             {rpcVersion: 1, eventSubscriptions: EventSubscription.General | EventSubscription.Config |
                 EventSubscription.Scenes | EventSubscription.Inputs | EventSubscription.Outputs |
-                EventSubscription.SceneItems | EventSubscription.Ui},
+                EventSubscription.SceneItems | EventSubscription.Ui | (this.configuration.getNativeTally() ? EventSubscription.Vendors : 0)},
         ).then(() => {
             if (!this.isCurrent(client)) return
             if (this.connectTimer) clearTimeout(this.connectTimer)
@@ -286,6 +301,8 @@ class ObsConnector implements Connector {
     }
 
     private clearNative() {
+        this.busRevision = -1
+        this.pulseAt = 0
         this.nativeBusy = false
         this.inventoryDue = this.lastReport = this.lastSuccess = this.failures = 0
         this.nativeRetryMs = 5000
@@ -307,16 +324,17 @@ class ObsConnector implements Connector {
             const programRevision = this.programRevision
             const previewRevision = this.previewRevision
             const sourceRevision = this.sourceRevision
+            const eventRevision = this.eventRevision
             let nextDelay = 100
             try {
                 const previous = this.nativeSnapshot
                 const compact = previous?.programViews && previous.previewViews && started < this.inventoryDue
                 const response = await this.request(client, 'CallVendorRequest', epoch, {vendorName: 'sunjooan-tally', requestType: 'GetSnapshot',
-                    ...(compact ? {requestData: {busOnly: true}} : {})})
+                    requestData: {watchBus: true, busOnly: !!compact}})
                 if (!this.canRequest(client, epoch)) return
                 // A response captured before the latest bus/item event must not
                 // overwrite newer CUT state. Retry without the normal poll wait.
-                if (programRevision !== this.programRevision || previewRevision !== this.previewRevision || sourceRevision !== this.sourceRevision) {
+                if (eventRevision !== this.eventRevision || programRevision !== this.programRevision || previewRevision !== this.previewRevision || sourceRevision !== this.sourceRevision) {
                     nextDelay = 0
                     return
                 }
@@ -340,6 +358,11 @@ class ObsConnector implements Connector {
                 if (!data.busOnly) this.inventoryDue = Date.now() + inventoryMs
                 this.lastSuccess = Date.now()
                 this.failures = 0
+                this.busRevision = typeof data.busRevision === "number" && Number.isSafeInteger(data.busRevision) && data.busRevision >= 0 ? data.busRevision : -1
+                // Only slow down after an actual vendor event, never just a capability flag.
+                const age = this.lastSuccess - this.pulseAt
+                if (this.busRevision >= 0 && this.pulseAt && age >= 0 && age < 1500)
+                    nextDelay = Math.max(1, Math.min(1500 - age, this.inventoryDue - this.lastSuccess))
                 this.nativeRetryMs = 500
                 this.setNativeStatus('active')
                 if (!this.lastReport || this.lastSuccess - this.lastReport >= 1000) {
@@ -359,6 +382,8 @@ class ObsConnector implements Connector {
                 if (this.nativeSnapshot) this.scheduleSceneRefresh()
                 this.nativeSnapshot = null
                 this.nativeInventory = ''
+                this.busRevision = -1
+                this.pulseAt = 0
                 nextDelay = this.nativeRetryMs
                 this.nativeRetryMs = Math.min(5000, this.nativeRetryMs * 2)
                 this.lastReport = 0

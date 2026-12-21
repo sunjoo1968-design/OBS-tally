@@ -1,3 +1,4 @@
+#include <windows.h>
 #include <obs-module.h>
 #include <util/platform.h>
 #include <obs-frontend-api.h>
@@ -296,26 +297,98 @@ static void snapshotUi(void *param) {
         obs_data_set_bool(response, "ready", true);
     } catch (const std::exception &error) { obs_data_set_string(response, "error", error.what()); }
 }
+// All subscription state and OBS graph access stay on the frontend thread.
+// A message-only window avoids leaving TIMERPROC callbacks after unload.
+static HWND watcher = nullptr;
+static HINSTANCE instance = nullptr;
+static constexpr wchar_t watchClass[] = L"SJ.Tally.Bus.110";
+static ULONGLONG leaseUntil = 0, lastPulse = 0;
+static long long revision = 0;
+static std::string lastBus;
+static bool sampling = false;
+
+static void stopWatching() {
+    if (watcher) KillTimer(watcher, 1);
+    leaseUntil = lastPulse = 0;
+    lastBus.clear();
+}
+static void closeWatcher() {
+    stopWatching();
+    if (watcher) DestroyWindow(watcher);
+    watcher = nullptr;
+    if (instance) UnregisterClassW(watchClass, instance);
+    instance = nullptr;
+}
+static LRESULT CALLBACK onWatch(HWND hwnd, UINT msg, WPARAM id, LPARAM arg) {
+    if (msg != WM_TIMER || id != 1) return DefWindowProcW(hwnd, msg, id, arg);
+    const auto now = GetTickCount64();
+    if (sampling || stopping.load() || collectionChanging || !vendor || !leaseUntil) return 0;
+    if (now >= leaseUntil) { stopWatching(); return 0; }
+    sampling = true;
+    try {
+        Data bus(obs_data_create(), obs_data_release);
+        obs_data_set_bool(bus.get(), "busOnly", true);
+        snapshotUi(bus.get());
+        if (obs_data_get_bool(bus.get(), "ready") && !collectionChanging && !stopping.load() && vendor && leaseUntil) {
+            const char *json = obs_data_get_json(bus.get());
+            if (!json) throw std::runtime_error("No bus data");
+            bool changed = lastBus != json;
+            if (changed) { lastBus = json; ++revision; }
+            // Only the counter goes on the shared vendor event channel.
+            if (changed || now - lastPulse >= 1000) {
+                Data hint(obs_data_create(), obs_data_release);
+                obs_data_set_int(hint.get(), "revision", revision);
+                if (obs_websocket_vendor_emit_event(vendor, "BusRevision", hint.get())) lastPulse = now;
+                else stopWatching();
+            }
+        }
+    } catch (...) { stopWatching(); }
+    sampling = false;
+    return 0;
+}
+static bool watchBus() {
+    if (!watcher) {
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                watchClass, &instance)) return false;
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = onWatch; wc.hInstance = instance; wc.lpszClassName = watchClass;
+        if (!RegisterClassW(&wc)) { instance = nullptr; return false; }
+        watcher = CreateWindowExW(0, watchClass, L"", 0, 0,0,0,0, HWND_MESSAGE, nullptr, instance, nullptr);
+        if (!watcher) { closeWatcher(); return false; }
+    }
+    if (!leaseUntil && !SetTimer(watcher, 1, 80, nullptr)) return false;
+    leaseUntil = GetTickCount64() + 5000;
+    return true;
+}
+struct SnapshotJob { obs_data_t *response; bool subscribe; };
+static void getSnapshotUi(void *arg) {
+    const auto &job = *static_cast<SnapshotJob *>(arg);
+    snapshotUi(job.response);
+    if (job.subscribe && !stopping.load() && !collectionChanging && obs_data_get_bool(job.response, "ready") && watchBus())
+        obs_data_set_int(job.response, "busRevision", revision);
+}
 static void snapshot(obs_data_t *request, obs_data_t *response, void *) {
     if (stopping.load(std::memory_order_acquire)) {
         obs_data_set_bool(response, "ready", false); return;
     }
     // The vendor request worker waits until all borrowed frontend values have been captured.
     obs_data_set_bool(response, "busOnly", request && obs_data_get_bool(request, "busOnly"));
-    obs_queue_task(OBS_TASK_UI, snapshotUi, response, true);
+    SnapshotJob job{response, request && obs_data_get_bool(request, "watchBus")};
+    obs_queue_task(OBS_TASK_UI, getSnapshotUi, &job, true);
 }
 static void frontendEvent(enum obs_frontend_event event, void *) {
     if (event == OBS_FRONTEND_EVENT_EXIT) {
         // Provider/API is still alive at this event, unlike obs_module_unload.
         stopping.store(true, std::memory_order_release);
         frontendExitSeen = true;
+        closeWatcher();
         if (vendor) obs_websocket_vendor_unregister_request(vendor, "GetSnapshot");
         vendor = nullptr;
         _ph = nullptr;
         blog(LOG_INFO, "[OBS Tally Bridge] Shutdown gate closed; request unregistered before provider unload");
         return;
     }
-    if (event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING || event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP) collectionChanging = true;
+    if (event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING || event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP) { collectionChanging = true; stopWatching(); }
     if (event == OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED || event == OBS_FRONTEND_EVENT_FINISHED_LOADING) collectionChanging = false;
 }
 bool obs_module_load() { stopping.store(false); frontendExitSeen = false; obs_frontend_add_event_callback(frontendEvent, nullptr); return true; }
@@ -330,5 +403,5 @@ void obs_module_unload() {
     stopping.store(true, std::memory_order_release);
     // Never call the cached vendor proc handler here: provider unload order is unspecified.
     vendor = nullptr; _ph = nullptr;
-    if (!frontendExitSeen) obs_frontend_remove_event_callback(frontendEvent, nullptr);
+    if (!frontendExitSeen) { closeWatcher(); obs_frontend_remove_event_callback(frontendEvent, nullptr); }
 }

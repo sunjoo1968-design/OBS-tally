@@ -352,8 +352,9 @@ describe('opt-in native OBS tally compatibility', () => {
         expect(jest.getTimerCount()).toBe(0)
         jest.useRealTimers(); jest.restoreAllMocks()
     })
-    test.each([false,true])('traffic baseline: 60 seconds, 100 scenes, visibility edits=%s', async edits => {
+    test.each([[false,false],[true,false],[false,true],[true,true]])('traffic baseline: 60 seconds, 100 scenes, edits=%s events=%s', async (edits, events) => {
         create(); connector.configuration.setNativeTally(true)
+        let revision = 0
         let now = 100000, enabled = true, full = 0, compact = 0
         jest.spyOn(Date, 'now').mockImplementation(() => now)
         const names = ['A','B',...Array.from({length:98}, (_,i)=> 'S'+i)]
@@ -365,7 +366,7 @@ describe('opt-in native OBS tally compatibility', () => {
             const busOnly = !!data?.requestData?.busOnly
             if (busOnly) compact++; else full++
             const visible = enabled ? [n('Cam1')] : []
-            return {responseData:{...snapshot(),busOnly,scenes:busOnly?[]:names.map(name=>({name,all:[n('Cam1')],visible})),
+            return {responseData:{...snapshot(),busRevision:events?revision:undefined,busOnly,scenes:busOnly?[]:names.map(name=>({name,all:[n('Cam1')],visible})),
                 programViews:[{name:'A',visible}],previewViews:[{name:'B',visible:[n('Cam1')]}]}}
         })
         const drain = async () => { for(let i=0;i<18;i++)await flush() }
@@ -378,6 +379,11 @@ describe('opt-in native OBS tally compatibility', () => {
                 await advance(0)
                 expect(tally()[0].includes('obs-source:Cam1')).toBe(enabled)
             }
+            if(events && i%10===1){
+                if(edits && i%20===1) revision++
+                first.emit('VendorEvent',{vendorName:'sunjooan-tally',eventType:'BusRevision',eventData:{revision}})
+                await advance(0)
+            }
             now+=100; await advance(100)
             if(i%20===1)await drain()
         }
@@ -385,7 +391,35 @@ describe('opt-in native OBS tally compatibility', () => {
         expect(full).toBe(2)
         expect(count('GetSceneList') + count('GetSceneItemList') + count('GetVersion')).toBe(0)
         expect((connector as any).traffic.partial).toBe(edits ? 30 : 0)
-        expect(full+compact).toBe(edits?630:600)
+
+        if (!events) expect(full+compact).toBe(edits?630:600)
+        else expect(full+compact).toBe(edits?92:62)
+    })
+
+    test('native vendor-only changes are immediate and missing pulses restore 100 ms polling', async () => {
+        create(); connector.configuration.setNativeTally(true)
+        let rev = 0, now = 100000, reads = 0
+        jest.spyOn(Date,'now').mockImplementation(()=>now)
+        const original = first.call.getMockImplementation()!
+        first.call.mockImplementation(async (type,data) => {
+            if (type !== 'CallVendorRequest') return original(type,data)
+            reads++
+            return {responseData:{...snapshot([rev?'Cam2':'Cam1']),busRevision:rev}}
+        })
+        await start(); await advance(0)
+        expect(first.connect.mock.calls[0][2].eventSubscriptions & EventSubscription.Vendors).toBeTruthy()
+        rev++
+        const signal = {vendorName:'sunjooan-tally',eventType:'BusRevision',eventData:{revision:rev}}
+        first.emit('VendorEvent', signal); await advance(0)
+        expect(tally()[0]).toContain('obs-source:Cam2')
+        const before = reads
+        first.emit('VendorEvent',signal)
+        first.emit('VendorEvent',{...signal,vendorName:'other',eventData:{revision:5}})
+        now+=1400; await advance(1400)
+        expect(reads).toBe(before)
+        now+=100; await advance(100)
+        now+=100; await advance(100)
+        expect(reads).toBe(before+2)
     })
 
     test('default legacy mode never calls the native vendor', async () => {
