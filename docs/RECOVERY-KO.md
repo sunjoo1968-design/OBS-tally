@@ -12,7 +12,7 @@ git -C source-toggler merge-base --is-ancestor 5b46b8b HEAD
 git -C sj-update-catalog merge-base --is-ancestor 3acdcb2 HEAD
 ~~~
 
-세 검사 각각 종료 코드 0이면 패치 이력을 포함한다. 이전 작업은 별도 브랜치에서 비교해 필요한 변경만 통합한다. 비공개 Tally는 GitHub 권한이 필요하다.
+세 검사 각각 종료 코드 0이면 패치 이력을 포함한다. 이전 작업은 별도 브랜치에서 비교해 필요한 변경만 통합한다. 공개 저장소는 로그인 없이 복제할 수 있다.
 
 Windows x64, Node 22.22.0, .NET SDK 8.0.319를 사용했다. 임시 노트북 PowerShell에서는 아래 한 줄로 현재 창에만 Node와 npm 경로를 추가한다.
 

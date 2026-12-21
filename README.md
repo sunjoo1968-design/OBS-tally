@@ -1,3 +1,7 @@
+## SJ-Manager 0.2.7 이상으로 설치
+
+OBS 33과 허브를 종료한 뒤 [SJ-Manager](https://github.com/sunjoo1968-design/sj-manager/releases/latest)에서 SJ-Tally 최초 설치를 누르세요. GitHub 로그인이나 ZIP 선택이 필요 없습니다. 기존 허브가 다른 위치에 있다면 먼저 허브 폴더를 지정하세요.
+
 # SJ-Tally 1.9.1 · SunjooAn · OBS 33 Windows x64
 
 장면 모음 변경 후 3초 동안 조회를 보류합니다. 연결 확인에 GetVersion을 사용합니다. Native 기본 100ms 간격을 유지합니다. 브리지 DLL과 리스너 펌웨어는 1.9.0과 동일합니다.
@@ -31,7 +35,7 @@ SunjooAn · v1.9.0 · OBS 33 전용 · Windows x64
 
 제작자 **SunjooAn** · 버전 **1.6.0-obs.6** · Windows x64
 
-OBS·vMix·ATEM 무선 탈리 허브입니다. 저장소와 릴리스는 **비공개**로 유지합니다. Controller 0.1.2 / Multiview 0.5.4과 OBS 소스 복제 PGM·PVW 연동을 검증했습니다.
+OBS·vMix·ATEM 무선 탈리 허브입니다. 개발 소스와 릴리스를 공개합니다. Controller 0.1.2 / Multiview 0.5.4과 OBS 소스 복제 PGM·PVW 연동을 검증했습니다.
 
 ## 설치와 실행
 1. 기존 wifi-tally.json과 트레이 옵션을 백업하고 방송이 없는 시간에 사용자가 기존 허브·OBS를 종료합니다.
@@ -55,7 +59,7 @@ source/hub/package.json에서 버전을 관리합니다. scripts/build-obs-compa
 
 ## 1.9.0 허브를 1.9.1로 업데이트
 
-GitHub CLI에서 비공개 저장소 접근 권한으로 로그인한 다음 방송과 허브를 종료하세요. PowerShell에서 실제 hub 폴더를 지정합니다. 첫 명령은 버전만 확인합니다. 두 번째 명령은 비공개 릴리스의 SHA-256 확인 후 두 실행 파일을 백업하고 교체합니다. 이 버전 전용이며 상시 자동 실행하지 않습니다. 설정과 OBS 플러그인은 건드리지 않습니다.
+GitHub CLI를 이용하는 경우 방송과 허브를 종료하세요. PowerShell에서 실제 hub 폴더를 지정합니다. 첫 명령은 버전만 확인합니다. 두 번째 명령은 공개 릴리스의 SHA-256 확인 후 두 실행 파일을 백업하고 교체합니다. 이 버전 전용이며 상시 자동 실행하지 않습니다. 설정과 OBS 플러그인은 건드리지 않습니다.
 
 ~~~powershell
 .\scripts\Update-Hub191.ps1 -Hub 'D:\SJ-Tally\hub'
