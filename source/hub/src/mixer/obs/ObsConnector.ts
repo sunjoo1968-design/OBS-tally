@@ -55,6 +55,7 @@ class ObsConnector implements Connector {
     private nativeRetryMs = 5000
     private nativeInventory = ''
     private stopped = true
+    private resumeTimer: ReturnType<typeof setTimeout> | null = null
     private collectionChanging = false
     private collectionEpoch = 0
     private previewScenes: string[] = []
@@ -151,11 +152,26 @@ class ObsConnector implements Connector {
         })
         client.on('CurrentSceneCollectionChanged', () => {
             if (!this.isCurrent(client)) return
-            this.collectionChanging = false
-            this.scheduleSceneRefresh(0)
-            this.scheduleNative(client, 0)
-            void this.updatePreviewScene(client)
-            this.updateOutputStates()
+            this.collectionChanging = true
+            const epoch = ++this.collectionEpoch
+            this.cancelRequests()
+            this.clearRefresh()
+            this.clearNative()
+            if (this.resumeTimer) clearTimeout(this.resumeTimer)
+            this.resumeTimer = setTimeout(async () => {
+                if (!this.isCurrent(client) || epoch !== this.collectionEpoch) return
+                this.collectionChanging = false
+                try {
+                    await this.request(client, 'GetVersion', epoch)
+                    if (!this.canRequest(client, epoch)) return
+                    this.scheduleSceneRefresh(0)
+                    this.scheduleNative(client, 0)
+                    void this.updatePreviewScene(client)
+                    this.updateOutputStates()
+                } catch (error) {
+                    if (this.canRequest(client, epoch)) this.failConnection(client, error as Error)
+                }
+            }, 3000)
         })
         client.on('StudioModeStateChanged', data => {
             if (!this.canRequest(client)) return
@@ -346,6 +362,7 @@ class ObsConnector implements Connector {
         this.obs = null
         this.connected = false
         if (this.connectTimer) clearTimeout(this.connectTimer)
+        if (this.resumeTimer) clearTimeout(this.resumeTimer)
         if (this.heartbeatTimer) clearTimeout(this.heartbeatTimer)
         this.connectTimer = this.heartbeatTimer = null
         this.cancelRequests()
@@ -356,7 +373,7 @@ class ObsConnector implements Connector {
         client.removeAllListeners()
         void client.disconnect().catch(() => {})
         console.error('OBS connection lost:', error?.message || error?.code || 'Socket closed')
-        this.reconnectTimeout = setTimeout(() => this.startConnection(), this.reconnectDelay)
+        this.reconnectTimeout = setTimeout(() => this.startConnection(), this.collectionChanging ? Math.max(3000, this.reconnectDelay) : this.reconnectDelay)
         this.reconnectDelay = Math.min(this.reconnectDelay * 2, 10000)
     }
 
@@ -365,13 +382,8 @@ class ObsConnector implements Connector {
             this.heartbeatTimer = null
             if (!this.isCurrent(client)) return
             if (!this.collectionChanging) {
-                const revision = this.programRevision
                 try {
-                    const data = await this.request(client, 'GetCurrentProgramScene')
-                    if (revision === this.programRevision) {
-                        this.programScenes = [data.sceneName]
-                        this.notifyChanged()
-                    }
+                    await this.request(client, 'GetVersion')
                     this.reconnectDelay = 1000
                 } catch (error) { this.logRequestError(error) }
             }
@@ -555,6 +567,7 @@ class ObsConnector implements Connector {
         this.connected = false
         if (this.reconnectTimeout) clearTimeout(this.reconnectTimeout)
         if (this.connectTimer) clearTimeout(this.connectTimer)
+        if (this.resumeTimer) clearTimeout(this.resumeTimer)
         if (this.heartbeatTimer) clearTimeout(this.heartbeatTimer)
         this.reconnectTimeout = this.connectTimer = this.heartbeatTimer = null
         this.cancelRequests()

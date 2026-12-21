@@ -30,7 +30,7 @@ class MockClient extends EventEmitter {
         if (type === 'GetSceneItemList' || type === 'GetGroupSceneItemList') return {sceneItems: this.items[data.sceneName] || []}
         if (type === 'GetStudioModeEnabled') return {studioModeEnabled: true}
         if (type === 'GetCurrentPreviewScene') return {sceneName: 'B'}
-        if (type === 'GetCurrentProgramScene') return {sceneName: 'A'}
+        if (type === 'GetVersion') return {sceneName: 'A'}
         return {outputActive: false, outputPaused: false}
     })
 }
@@ -135,11 +135,19 @@ describe('OBS v5 broadcast stability', () => {
 
     test('unanswered heartbeat fails safe and reconnects', async () => {
         create(); await start()
-        first.call.mockImplementation((type) => type === 'GetCurrentProgramScene' ? new Promise(() => {}) : Promise.resolve({}))
+        first.call.mockImplementation((type) => type === 'GetVersion' ? new Promise(() => {}) : Promise.resolve({}))
         await advance(5000); expect(connector.isConnected()).toBe(true)
         await advance(5000); expect(connector.isConnected()).toBe(false)
         expect(tally()).toEqual([null, null])
         await advance(1000); expect(clients).toHaveLength(2)
+    })
+
+    test('collection cooldown survives a dropped socket', async () => {
+        create(); await start()
+        first.emit('CurrentSceneCollectionChanging', {})
+        first.emit('ConnectionClosed', {})
+        await advance(2999); expect(clients).toHaveLength(1)
+        await advance(1); expect(clients).toHaveLength(2)
     })
 
     test('collection replacement pauses ALL queries and ignores old responses', async () => {
@@ -159,6 +167,8 @@ describe('OBS v5 broadcast stability', () => {
             ? {scenes: [{sceneName: 'NEW'}], currentProgramSceneName: 'NEW'}
             : type === 'GetSceneItemList' ? {sceneItems: [sceneItem('NewCam')]} : {studioModeEnabled: false})
         first.emit('CurrentSceneCollectionChanged', {})
+        await advance(2999); expect(first.call).toHaveBeenCalledTimes(count)
+        await advance(1)
         await flush(); await advance(0)
         expect(tally()).toEqual([['NEW', 'obs-source:NewCam', 'obs-scene-source:NEW:NewCam'], []])
     })
