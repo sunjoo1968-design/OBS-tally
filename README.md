@@ -52,3 +52,12 @@ source/hub/package.json에서 버전을 관리합니다. scripts/build-obs-compa
 이전 비 Hybrid 1.5.12는 로컬 archive/pre-obs-link/Tally-1.5.12.zip에 보관했습니다. 지난 GitHub 릴리스와 Git 이력은 유지합니다. 현장 설치본·개인 설정·사용자 3D 작업은 자동 변경하지 않았습니다.
 
 원본 wifi-tally: Copyright (c) 2020 dev at xopn.de, MIT LICENSE 보존. OBS native bridge는 별도 GPL-2.0-or-later이며 설치 ZIP에 해당 소스를 제공합니다. 기존 listener 저작권과 라이선스도 유지합니다.
+
+## 1.9.0 허브를 1.9.1로 업데이트
+
+GitHub CLI에서 비공개 저장소 접근 권한으로 로그인한 다음 방송과 허브를 종료하세요. PowerShell에서 실제 hub 폴더를 지정합니다. 첫 명령은 버전만 확인합니다. 두 번째 명령은 비공개 릴리스의 SHA-256 확인 후 두 실행 파일을 백업하고 교체합니다. 이 버전 전용이며 상시 자동 실행하지 않습니다. 설정과 OBS 플러그인은 건드리지 않습니다.
+
+~~~powershell
+.\scripts\Update-Hub191.ps1 -Hub 'D:\SJ-Tally\hub'
+.\scripts\Update-Hub191.ps1 -Hub 'D:\SJ-Tally\hub' -Apply
+~~~
