@@ -1,4 +1,5 @@
-export type ObsLinkStatus = {state: string, bridge: string, controller: string, multiview: string, compatibility?: string, connected?: boolean, lastSuccess?: number, latencyMs?: number, failures?: number, busOnly?: boolean}
+export type ObsTraffic = {requests: number, responses: number, full: number, compact: number, scans: number, partial: number, started: number}
+export type ObsLinkStatus = {traffic?: ObsTraffic, state: string, bridge: string, controller: string, multiview: string, compatibility?: string, connected?: boolean, lastSuccess?: number, latencyMs?: number, failures?: number, busOnly?: boolean}
 export function readObsLinkStatus(value: any): ObsLinkStatus {
     const text = (key: string): string => {
         if (!Object.prototype.hasOwnProperty.call(value || {}, key)) return '미보고 (이전 플러그인)'

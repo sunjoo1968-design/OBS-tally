@@ -9,6 +9,14 @@ import { NativeSnapshot, parseNativeSnapshot } from './ObsNativeTally'
 const requestTimeoutMs = 5000
 const connectTimeoutMs = 8000
 const heartbeatMs = 5000
+const inventoryMs = 30000
+const newTraffic = () => ({started: Date.now(), requests: 0, responses: 0, full: 0, compact: 0, scans: 0, partial: 0})
+type CachedItem = {sceneItemId?: number, sceneItemEnabled?: boolean, sourceName?: string, sourceKind?: string, sourceType?: string, isGroup?: boolean}
+function childKey(item: CachedItem) {
+    const group = item.isGroup === true || item.sourceKind === 'group'
+    return group || item.sourceType === 'OBS_SOURCE_TYPE_SCENE' || item.sourceKind === 'scene'
+        ? String(group) + ':' + item.sourceName : null
+}
 const obsSourceChannelPrefix = 'obs-source:'
 const obsSceneSourceChannelPrefix = 'obs-scene-source:'
 type SourceCategory = 'group' | 'source'
@@ -31,9 +39,12 @@ class ObsConnector implements Connector {
     private nativeTimer: NodeJS.Timeout | null = null
     private nativeSnapshot: NativeSnapshot | null = null
     private nativeStatus = 'disabled'
+    private traffic = newTraffic()
+    private items = new Map<string, CachedItem[]>()
+    private roots = new Map<string, Set<string>>()
     private linkStatusKey = ''
     private publishLinkStatus(value: ObsLinkStatus) {
-        value = {...value, connected: this.connected}
+        value = {...value, connected: this.connected, traffic: {...this.traffic}}
         const key = JSON.stringify(value)
         if (key === this.linkStatusKey) return
         this.linkStatusKey = key
@@ -103,6 +114,7 @@ class ObsConnector implements Connector {
         this.reconnectTimeout = null
         const client = new OBSWebSocket()
         this.obs = client
+        this.traffic = newTraffic()
         this.collectionChanging = false
         this.sceneFailures = 0
         this.isStreaming = false
@@ -139,7 +151,17 @@ class ObsConnector implements Connector {
         client.on('InputNameChanged', refresh)
         client.on('SceneItemCreated', refresh)
         client.on('SceneItemRemoved', refresh)
-        client.on('SceneItemEnableStateChanged', refresh)
+        client.on('SceneItemEnableStateChanged', event => {
+            if (!this.canRequest(client)) return
+            if (this.sceneRefresh || this.refreshDirty || !this.updateVisibility(event)) {
+                refresh()
+                return
+            }
+            this.sourceRevision++
+            this.traffic.partial++
+            this.requestBusRefresh(client)
+            if (!this.nativeSnapshot) this.notifyChanged()
+        })
         client.on('CurrentSceneCollectionChanging', () => {
             if (!this.isCurrent(client)) return
             // OBS explicitly forbids requests while replacing scene collections.
@@ -238,7 +260,15 @@ class ObsConnector implements Connector {
                 this.failConnection(client, error)
             }, requestTimeoutMs)
             this.pendingRequests.add(cancel)
+            const traffic = this.traffic
+            traffic.requests++
+            if (type === 'GetSceneList') traffic.scans++
+            if (type === 'CallVendorRequest') {
+                if ((data as any)?.requestData?.busOnly) traffic.compact++
+                else traffic.full++
+            }
             client.call(type, data).then(result => {
+                traffic.responses++
                 if (this.canRequest(client, epoch)) resolve(result)
                 else reject(new StaleObsRequest())
             }, reject).finally(() => {
@@ -298,8 +328,16 @@ class ObsConnector implements Connector {
                     nextDelay = 0
                     return
                 }
-                this.nativeSnapshot = parseNativeSnapshot(data, data?.busOnly ? previous : null)
-                if (!data.busOnly) this.inventoryDue = Date.now() + 2000
+                try {
+                    this.nativeSnapshot = parseNativeSnapshot(data, data?.busOnly ? previous : null)
+                } catch (error) {
+                    // A newly added root may precede its structural notification.
+                    if (!data?.busOnly) throw error
+                    this.inventoryDue = 0
+                    nextDelay = 0
+                    return
+                }
+                if (!data.busOnly) this.inventoryDue = Date.now() + inventoryMs
                 this.lastSuccess = Date.now()
                 this.failures = 0
                 this.nativeRetryMs = 500
@@ -313,11 +351,12 @@ class ObsConnector implements Connector {
                 const inventory = JSON.stringify(this.nativeSnapshot.scenes.map(scene => [scene.name, scene.all]))
                 if (inventory !== this.nativeInventory) {
                     this.nativeInventory = inventory
-                    this.scheduleSceneRefresh(0)
+                    if (!this.sceneRefresh && !this.refreshTimer) this.scheduleSceneRefresh(0)
                 }
                 this.notifyChanged()
             } catch (error) {
                 if (!this.canRequest(client, epoch)) return
+                if (this.nativeSnapshot) this.scheduleSceneRefresh()
                 this.nativeSnapshot = null
                 this.nativeInventory = ''
                 nextDelay = this.nativeRetryMs
@@ -343,6 +382,8 @@ class ObsConnector implements Connector {
         this.recordRevision++
         this.programScenes = []
         this.previewScenes = []
+        this.items.clear()
+        this.roots.clear()
         this.visibleSourcesByScene = Object.create(null)
         this.selectableSourcesByScene = Object.create(null)
         this.selectableSources = []
@@ -381,9 +422,12 @@ class ObsConnector implements Connector {
         this.heartbeatTimer = setTimeout(async () => {
             this.heartbeatTimer = null
             if (!this.isCurrent(client)) return
-            if (!this.collectionChanging) {
+            const age = Date.now() - this.lastSuccess
+            const healthy = this.nativeStatus === 'active' && age >= 0 && age < heartbeatMs
+            if (!this.collectionChanging && !healthy) {
                 try {
                     await this.request(client, 'GetVersion')
+                    if (this.isCurrent(client) && this.nativeStatus !== 'active') this.setNativeStatus(this.nativeStatus)
                     this.reconnectDelay = 1000
                 } catch (error) { this.logRequestError(error) }
             }
@@ -458,6 +502,40 @@ class ObsConnector implements Connector {
         }, delay)
     }
 
+    // Rebuild only roots that reference the changed scene/group. Hidden branches
+    // remain in the graph so that enabling a parent reveals current child state.
+    private updateVisibility(event: {sceneName: string, sceneItemId: number, sceneItemEnabled: boolean}) {
+        if (!event || typeof event.sceneName !== 'string' || !Number.isInteger(event.sceneItemId)
+            || typeof event.sceneItemEnabled !== 'boolean') return false
+        const keys = ['false:', 'true:'].map(prefix => prefix + event.sceneName).filter(key => this.items.has(key))
+        if (keys.length !== 1) return false
+        const key = keys[0]
+        const roots = this.roots.get(key)
+        const hits = this.items.get(key)!.filter(item => item.sceneItemId === event.sceneItemId)
+        if (!roots || hits.length !== 1) return false
+        hits[0].sceneItemEnabled = event.sceneItemEnabled
+        for (const root of roots) {
+            const visible = new Set<string>()
+            const visited = new Set<string>()
+            const visit = (node: string) => {
+                if (visited.has(node)) return
+                visited.add(node)
+                for (const item of this.items.get(node) || []) {
+                    if (!item.sourceName || item.sceneItemEnabled === false) continue
+                    visible.add(obsSourceChannelPrefix + item.sourceName)
+                    const child = childKey(item)
+                    if (child) {
+                        visible.add(item.sourceName)
+                        visit(child)
+                    }
+                }
+            }
+            visit('false:' + root)
+            this.visibleSourcesByScene[root] = Array.from(visible)
+        }
+        return true
+    }
+
     private async updateScenes(client: OBSWebSocket) {
         const revision = this.programRevision
         const sourceRevision = this.sourceRevision
@@ -468,15 +546,22 @@ class ObsConnector implements Connector {
         const categories: {[name: string]: SourceCategory} = Object.create(null)
         const visible: {[name: string]: string[]} = Object.create(null)
         const selectable: {[name: string]: string[]} = Object.create(null)
-        const cache = new Map<string, any[]>()
+        const cache = new Map<string, CachedItem[]>()
+        const roots = new Map<string, Set<string>>()
         // Query each scene/group only once per refresh, sequentially to bound OBS load.
-        const collect = async (name: string, group: boolean, path: Set<string>): Promise<SceneSourceSnapshot> => {
+        const collect = async (name: string, group: boolean, path: Set<string>, root: string): Promise<SceneSourceSnapshot> => {
             if (path.has(name)) return {all: [], visible: []}
             if (path.size >= 64) throw new Error('OBS nested scene depth exceeds 64.')
             const key = `${group}:${name}`
+            if (!roots.has(key)) roots.set(key, new Set())
+            roots.get(key)!.add(root)
             let items = cache.get(key)
             if (!items) {
-                items = (await this.request(client, group ? 'GetGroupSceneItemList' : 'GetSceneItemList', epoch, {sceneName: name})).sceneItems
+                const rows = (await this.request(client, group ? 'GetGroupSceneItemList' : 'GetSceneItemList', epoch, {sceneName: name})).sceneItems
+                items = rows.map((row: any) => ({
+                    sceneItemId: row.sceneItemId, sceneItemEnabled: row.sceneItemEnabled,
+                    sourceName: row.sourceName, sourceKind: row.sourceKind, sourceType: row.sourceType, isGroup: row.isGroup,
+                })) as CachedItem[]
                 cache.set(key, items)
             }
             const nextPath = new Set(path).add(name)
@@ -489,7 +574,7 @@ class ObsConnector implements Connector {
                 const nested = isGroup || item.sourceType === 'OBS_SOURCE_TYPE_SCENE' || item.sourceKind === 'scene'
                 sources.add(source)
                 categories[source] = isGroup ? 'group' : 'source'
-                const children = nested ? await collect(source, isGroup, nextPath) : {all: [], visible: []}
+                const children = nested ? await collect(source, isGroup, nextPath, root) : {all: [], visible: []}
                 all.push(source, ...children.all)
                 if (item.sceneItemEnabled === false) continue
                 visible.push(`${obsSourceChannelPrefix}${source}`)
@@ -501,7 +586,7 @@ class ObsConnector implements Connector {
             }
         }
         for (const name of names) {
-            const snapshot = await collect(name, false, new Set())
+            const snapshot = await collect(name, false, new Set(), name)
             selectable[name] = snapshot.all
             visible[name] = snapshot.visible
         }
@@ -512,6 +597,8 @@ class ObsConnector implements Connector {
             for (const source of scene.all) { sources.add(source); categories[source] = categories[source] || 'source' }
         }
         // Publish a complete snapshot; never erase the cache while reads are in flight.
+        this.items = cache
+        this.roots = roots
         this.visibleSourcesByScene = visible
         this.selectableSourcesByScene = selectable
         this.selectableSources = Array.from(sources).sort((a, b) => a.localeCompare(b))

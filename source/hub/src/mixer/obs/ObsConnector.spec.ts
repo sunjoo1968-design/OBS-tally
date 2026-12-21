@@ -197,6 +197,32 @@ describe('OBS v5 broadcast stability', () => {
         expect(tally()[0]).toEqual(['A'])
     })
 
+    test('visibility in a shared group updates both buses without rescanning or changing assignments', async () => {
+        create()
+        first.items.A=[sceneItem('Shared',{sceneItemId:1,sourceType:'OBS_SOURCE_TYPE_SCENE'})]
+        first.items.B=[sceneItem('Shared',{sceneItemId:1,sourceType:'OBS_SOURCE_TYPE_SCENE'})]
+        first.items.Shared=[sceneItem('Light',{sceneItemId:2,isGroup:true})]
+        first.items.Light=[sceneItem('Cam',{sceneItemId:3})]
+        await start()
+        const channels=connector.selectableSourcesByScene
+        first.call.mockClear()
+        const set=(sceneName:string,sceneItemId:number,sceneItemEnabled:boolean)=>
+            first.emit('SceneItemEnableStateChanged',{sceneName,sceneItemId,sceneItemEnabled})
+        set('Light',3,false)
+        expect(tally()[0]).not.toContain('obs-source:Cam')
+        expect(tally()[1]).not.toContain('obs-source:Cam')
+        set('A',1,false)
+        set('Light',3,true)
+        expect(tally()[0]).toEqual(['A'])
+        expect(tally()[1]).toContain('obs-scene-source:B:Cam')
+        set('A',1,true)
+        expect(tally()[0]).toContain('obs-scene-source:A:Cam')
+        await advance(100)
+        expect(first.call).not.toHaveBeenCalled()
+        expect(connector.selectableSourcesByScene).toBe(channels)
+        set('Light',777,false); await advance(50)
+        expect(first.call.mock.calls.filter(([t])=>t==='GetSceneList')).toHaveLength(1)
+    })
     test('groups use the group endpoint, disabled children remain selectable, shared scenes are cached', async () => {
         create()
         first.items.A = [sceneItem('Shared', {sourceType: 'OBS_SOURCE_TYPE_SCENE'}), sceneItem('Lights', {isGroup: true, sceneItemEnabled: false})]
@@ -326,6 +352,42 @@ describe('opt-in native OBS tally compatibility', () => {
         expect(jest.getTimerCount()).toBe(0)
         jest.useRealTimers(); jest.restoreAllMocks()
     })
+    test.each([false,true])('traffic baseline: 60 seconds, 100 scenes, visibility edits=%s', async edits => {
+        create(); connector.configuration.setNativeTally(true)
+        let now = 100000, enabled = true, full = 0, compact = 0
+        jest.spyOn(Date, 'now').mockImplementation(() => now)
+        const names = ['A','B',...Array.from({length:98}, (_,i)=> 'S'+i)]
+        const original = first.call.getMockImplementation()!
+        first.call.mockImplementation(async (type,data) => {
+            if (type === 'GetSceneList') return {scenes:names.map(sceneName=>({sceneName})),currentProgramSceneName:'A'}
+            if (type === 'GetSceneItemList') return {sceneItems:[sceneItem('Cam1',{sceneItemId:1,sceneItemEnabled:enabled})]}
+            if (type !== 'CallVendorRequest') return original(type,data)
+            const busOnly = !!data?.requestData?.busOnly
+            if (busOnly) compact++; else full++
+            const visible = enabled ? [n('Cam1')] : []
+            return {responseData:{...snapshot(),busOnly,scenes:busOnly?[]:names.map(name=>({name,all:[n('Cam1')],visible})),
+                programViews:[{name:'A',visible}],previewViews:[{name:'B',visible:[n('Cam1')]}]}}
+        })
+        const drain = async () => { for(let i=0;i<18;i++)await flush() }
+        await start(); await drain(); await advance(100); await drain()
+        first.call.mockClear(); full=compact=0
+        for(let i=1;i<=600;i++){
+            if(edits && i%20===1){
+                enabled=!enabled
+                first.emit('SceneItemEnableStateChanged',{sceneName:'A',sceneItemId:1,sceneItemEnabled:enabled})
+                await advance(0)
+                expect(tally()[0].includes('obs-source:Cam1')).toBe(enabled)
+            }
+            now+=100; await advance(100)
+            if(i%20===1)await drain()
+        }
+        const count=(type:string)=>first.call.mock.calls.filter(x=>x[0]===type).length
+        expect(full).toBe(2)
+        expect(count('GetSceneList') + count('GetSceneItemList') + count('GetVersion')).toBe(0)
+        expect((connector as any).traffic.partial).toBe(edits ? 30 : 0)
+        expect(full+compact).toBe(edits?630:600)
+    })
+
     test('default legacy mode never calls the native vendor', async () => {
         create(); communicator.emitter = {emit: jest.fn()}; await start(); await advance(1000)
         expect(communicator.emitter.emit).toHaveBeenCalledWith('obs.native-status', 'disabled')

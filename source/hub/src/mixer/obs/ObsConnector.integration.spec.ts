@@ -46,7 +46,7 @@ describe('OBS v5 real WebSocket transport', () => {
                     const responseData = requestType === 'GetSceneList'
                         ? {scenes: [{sceneName: scene}], currentProgramSceneName: scene}
                         : requestType === 'GetSceneItemList'
-                            ? {sceneItems: [{sourceName: 'Cam', sceneItemEnabled: true, isGroup: false}]}
+                            ? {sceneItems: [{sourceName: 'Cam', sceneItemId: 17, sceneItemEnabled: true, isGroup: false}]}
                             : requestType === 'GetStudioModeEnabled' ? {studioModeEnabled: false} : {sceneName: scene}
                     client.send(JSON.stringify({op: 7, d: {requestType, requestId, requestStatus: {result: true, code: 100}, responseData}}))
                 }
@@ -86,6 +86,16 @@ describe('OBS v5 real WebSocket transport', () => {
         expect(program).toContain('obs-source:Cam')
     })
 
+    test('valid v5 visibility events change real socket tally without list queries', async () => {
+        connector.connect(); await until(()=>!!program?.includes('obs-source:Cam'))
+        const count=requests.length
+        for(const enabled of [false,true,false,true]){
+            event('SceneItemEnableStateChanged',{sceneName:'Main',sceneItemId:17,sceneItemEnabled:enabled})
+            await until(()=>program?.includes('obs-source:Cam')===enabled)
+        }
+        await new Promise(resolve=>setTimeout(resolve,100))
+        expect(requests).toHaveLength(count)
+    })
     test('500 source events are coalesced and an abrupt socket loss recovers', async () => {
         connector.connect(); await until(() => !!program?.includes('obs-source:Cam'))
         const before = requests.filter(type => type === 'GetSceneList').length

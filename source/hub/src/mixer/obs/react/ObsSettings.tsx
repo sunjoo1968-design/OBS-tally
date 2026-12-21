@@ -98,6 +98,11 @@ function ObsSettings(props: ObsSettingsProps) {
                 {linkStatus && <>
                     <Typography variant="body2">{linkStatus.compatibility || '연결 확인 대기'}</Typography>
                     <Typography variant="body2">마지막 정상 수신 {linkStatus.lastSuccess ? new Date(linkStatus.lastSuccess).toLocaleTimeString() : '대기 중'} · 연속 오류 {linkStatus.failures || 0}회</Typography>
+                    {linkStatus.traffic && <Typography variant="body2">
+                        현재 연결 누적 · 요청 {linkStatus.traffic.requests} · 성공 응답 {linkStatus.traffic.responses}
+                        <br/>브리지 요청 · 전체 {linkStatus.traffic.full} · 출력 경로 {linkStatus.traffic.compact}
+                        <br/>장면 목록 조회 {linkStatus.traffic.scans} · 표시 상태 부분 갱신 {linkStatus.traffic.partial}
+                    </Typography>}
                     {linkStatus.latencyMs !== undefined && <Typography variant="body2">브리지 응답 {linkStatus.latencyMs} ms · {linkStatus.busOnly ? '출력 경로' : '전체 목록'}</Typography>}
                     <button type="button" onClick={() => {
                         const blob = new Blob([JSON.stringify({version: APP_VERSION, time: new Date().toISOString(), status: linkStatus}, null, 2)], {type: 'application/json'})
