@@ -321,12 +321,21 @@ io.on('connection', (socket: ServerSideSocket) => {
       socket.emit('channel.state', {channels: channels.map(channel => channel.toJson())})
     }),
   ]
+  let readingChannels = false
+  const stopReading = () => {
+    if (readingChannels) myEmitter.channelReaders--
+    readingChannels = false
+  }
+  socket.on('disconnect', stopReading)
   socket.on('events.channel.subscribe', () => {
+    if (!readingChannels && ++myEmitter.channelReaders === 1) myEmitter.emit('obs.catalog.open')
+    readingChannels = true
     channelEvents.forEach(pipe => pipe.register())
 
     socket.emit('channel.state', {channels: myConfiguration.getChannelsAsJson()})
   })
   socket.on('events.channel.unsubscribe', () => {
+    stopReading()
     // @TODO: not used yet
     channelEvents.forEach(pipe => pipe.unregister())
   })

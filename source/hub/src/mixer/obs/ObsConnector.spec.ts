@@ -396,6 +396,78 @@ describe('opt-in native OBS tally compatibility', () => {
         else expect(full+compact).toBe(edits?92:62)
     })
 
+    test('four listener pairs stay focused, refresh patches immediately and load the catalog on demand', async () => {
+        create(); connector.configuration.setNativeTally(true)
+        const emitter = communicator.emitter = Object.assign(new EventEmitter(), {channelReaders: 0})
+        let ids = ['A','B','C','D'].map(x => [x, 'obs-scene-source:' + x + ':Cam' + x])
+        communicator.configuration = {getTallies: () => ids.map(pair => ({getPatchChannelIds: () => pair}))}
+        let now = 100000, revision = 1, reads = 0, full = 0, visible = true
+        jest.spyOn(Date, 'now').mockImplementation(() => now)
+        let targets: string[] = [], registrations = 0, expire = false
+        const original = first.call.getMockImplementation()!
+        first.call.mockImplementation(async (type,data) => {
+            if (type !== 'CallVendorRequest') return original(type,data)
+            const rows = data.requestData?.targets
+            if (!rows && !data.requestData?.watchId) { full++; return {responseData: snapshot()} }
+            if (data.requestData?.watchId && expire) {
+                expire = false
+                return {responseData:{expired:true}}
+            }
+            if (rows) registrations++
+            reads++
+            if (rows) targets = rows.map(r => r.name)
+            return {responseData:{protocol:1,ready:true,collection:'Main',busOnly:true,watchId:7,focused:true,busRevision:revision,
+                programViews:[{name:'A',visible:visible ? [n(targets.find(t => t.startsWith('Cam'))!)] : []}],
+                previewViews:[{name:'B',visible:[n('CamB')]}]}}
+        })
+        await start()
+        expect(targets).toEqual(['A','B','C','CamA','CamB','CamC','CamD','D'])
+        expect(tally()[0]).toContain('obs-scene-source:A:CamA')
+        expect(tally()[1]).toContain('obs-source:CamB')
+        const pulse = () => first.emit('VendorEvent',{vendorName:'sunjooan-tally',eventType:'BusRevision',eventData:{revision}})
+        for(let i=0;i<600;i++){
+            if(i%10===0) pulse()
+            now+=100; await advance(100)
+        }
+        expect(reads).toBe(21)
+        expect(registrations).toBe(1)
+        expire=true; revision++; pulse(); await advance(0); await advance(0)
+        expect(registrations).toBe(2)
+        expect(full).toBe(0)
+        first.emit('SceneItemCreated',{sceneName:'Other'}); await advance(0); await advance(50)
+        expect(first.call.mock.calls.some(([type])=>type==='GetSceneList')).toBe(false)
+        visible=false; revision++; pulse(); await advance(0)
+        expect(tally()[0]).toEqual(['A'])
+        visible=true
+        ids=[['obs-scene-source:A:Cam%3A1','obs-source:Cam:1']]
+        emitter.emit('config.changed.tallies'); await advance(0)
+        expect(targets).toEqual(['A','Cam:1'])
+        expect(tally()[0]).toContain('obs-source:Cam:1')
+        emitter.channelReaders++
+        emitter.emit('obs.catalog.open'); await advance(0)
+        expect(full).toBe(1)
+        expect(communicator.notifyChannels).toHaveBeenCalled()
+        expect(tally()[0]).toContain('obs-source:Cam:1')
+        const before=reads
+        now+=1600; await advance(1600); now+=100; await advance(100)
+        expect(reads).toBe(before+2)
+        ids=[]; emitter.emit('config.changed.tallies'); await advance(0)
+        expect(full).toBe(2)
+        connector.disconnect()
+        expect(emitter.listenerCount('config.changed.tallies')).toBe(0)
+    })
+
+    test('assigned listeners retain full mode with an older bridge', async () => {
+        create(); connector.configuration.setNativeTally(true)
+        communicator.configuration = {getTallies: () => [{getPatchChannelIds: () => ['A']}]}
+        const original = first.call.getMockImplementation()!
+        first.call.mockImplementation(async (type,data) => type === 'CallVendorRequest'
+            ? {responseData:snapshot()} : original(type,data))
+        await start(); await advance(0)
+        expect(tally()[0]).toContain('obs-source:Cam1')
+        expect(communicator.notifyChannels).toHaveBeenCalled()
+    })
+
     test('native vendor-only changes are immediate and missing pulses restore 100 ms polling', async () => {
         create(); connector.configuration.setNativeTally(true)
         let rev = 0, now = 100000, reads = 0

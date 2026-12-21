@@ -15,6 +15,7 @@ import { ChannelList } from "./MixerCommunicator";
 /* events that are send around on the server */
 
 export interface EventHandlersDataMap {
+    'obs.catalog.open': () => void
     'config.changed': (configuration: AppConfiguration) => void
     'config.changed.atem': (atemConfiguration: AtemConfiguration) => void
     'config.changed.mock': (mockConfiguration: MockConfiguration) => void
@@ -51,6 +52,6 @@ interface ServerEventEmitter extends EventEmitter {
     ): this
 }
 
-class ServerEventEmitter extends EventEmitter {}
+class ServerEventEmitter extends EventEmitter { channelReaders = 0 }
 
 export default ServerEventEmitter

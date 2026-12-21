@@ -50,6 +50,38 @@ class ObsConnector implements Connector {
         this.linkStatusKey = key
         this.communicator.emitter?.emit('obs.link-status', value)
     }
+    private watchId = 0
+    private focused = false
+    private targets: {name: string}[] = []
+    private readTargets() {
+        const names = new Set<string>()
+        if (!this.configuration.getNativeTally()) return []
+        for (const tally of this.communicator.configuration?.getTallies?.() || []) {
+            for (const id of tally.getPatchChannelIds()) {
+                if (id.startsWith(obsSceneSourceChannelPrefix)) {
+                    const pair = id.slice(obsSceneSourceChannelPrefix.length).split(':')
+                    if (pair.length !== 2) return []
+                    try { for (const part of pair) names.add(decodeURIComponent(part)) }
+                    catch { return [] }
+                } else names.add(id.startsWith(obsSourceChannelPrefix) ? id.slice(obsSourceChannelPrefix.length) : id)
+            }
+        }
+        if (names.size > 512 || [...names].some(n => !n || n.length > 1024 || n.includes('\0'))) return []
+        return [...names].sort().map(name => ({name}))
+    }
+    private patchChanged = () => {
+        const targets = this.readTargets()
+        if (JSON.stringify(targets) === JSON.stringify(this.targets)) return
+        this.watchId = 0
+        this.targets = targets
+        this.eventRevision++
+        this.inventoryDue = 0
+        if (this.obs) this.requestBusRefresh(this.obs)
+    }
+    private catalogOpened = () => {
+        if (this.focused && this.obs && this.canRequest(this.obs)) this.scheduleSceneRefresh(0)
+    }
+
     private eventRevision = 0
     private busRevision = -1
     private pulseAt = 0
@@ -98,6 +130,9 @@ class ObsConnector implements Connector {
     connect() {
         if (!this.stopped) return
         this.stopped = false
+        this.targets = this.readTargets()
+        this.communicator.emitter?.on?.('config.changed.tallies', this.patchChanged)
+        this.communicator.emitter?.on?.('obs.catalog.open', this.catalogOpened)
         this.nativeStatus = this.configuration.getNativeTally() ? 'waiting' : 'disabled'
         this.communicator.emitter?.emit('obs.native-status', this.nativeStatus)
         this.publishLinkStatus({state: this.nativeStatus, bridge: '확인 대기', controller: '확인 대기', multiview: '확인 대기'})
@@ -157,7 +192,7 @@ class ObsConnector implements Connector {
             this.sourceRevision++
             this.inventoryDue = 0
             this.requestBusRefresh(client)
-            this.scheduleSceneRefresh()
+            if (!this.focused || this.communicator.emitter?.channelReaders) this.scheduleSceneRefresh()
         }
         client.on('SceneListChanged', refresh)
         client.on('SceneCreated', refresh)
@@ -168,6 +203,12 @@ class ObsConnector implements Connector {
         client.on('SceneItemRemoved', refresh)
         client.on('SceneItemEnableStateChanged', event => {
             if (!this.canRequest(client)) return
+            if (this.focused) {
+                this.updateVisibility(event)
+                this.eventRevision++
+                this.requestBusRefresh(client)
+                return
+            }
             if (this.sceneRefresh || this.refreshDirty || !this.updateVisibility(event)) {
                 refresh()
                 return
@@ -201,7 +242,7 @@ class ObsConnector implements Connector {
                 try {
                     await this.request(client, 'GetVersion', epoch)
                     if (!this.canRequest(client, epoch)) return
-                    this.scheduleSceneRefresh(0)
+                    if (!this.targets.length) this.scheduleSceneRefresh(0)
                     this.scheduleNative(client, 0)
                     void this.updatePreviewScene(client)
                     this.updateOutputStates()
@@ -247,7 +288,7 @@ class ObsConnector implements Connector {
             this.connected = true
             this.setNativeStatus(this.nativeStatus)
             this.communicator.notifyMixerIsConnected()
-            this.scheduleSceneRefresh(0)
+            if (!this.targets.length) this.scheduleSceneRefresh(0)
             void this.updatePreviewScene(client)
             this.updateOutputStates()
             this.scheduleNative(client, 0)
@@ -279,7 +320,7 @@ class ObsConnector implements Connector {
             traffic.requests++
             if (type === 'GetSceneList') traffic.scans++
             if (type === 'CallVendorRequest') {
-                if ((data as any)?.requestData?.busOnly) traffic.compact++
+                if ((data as any)?.requestData?.busOnly || (data as any)?.requestData?.targets || (data as any)?.requestData?.watchId) traffic.compact++
                 else traffic.full++
             }
             client.call(type, data).then(result => {
@@ -301,6 +342,8 @@ class ObsConnector implements Connector {
     }
 
     private clearNative() {
+        this.watchId = 0
+        this.focused = false
         this.busRevision = -1
         this.pulseAt = 0
         this.nativeBusy = false
@@ -319,6 +362,15 @@ class ObsConnector implements Connector {
         this.nativeTimer = setTimeout(async () => {
             this.nativeTimer = null
             const epoch = this.collectionEpoch
+            if (delay > 0 && this.focused && this.busRevision >= 0 && this.pulseAt) {
+                // A fresh revision pulse renews the watchdog, but renew the bridge lease before 5 s.
+                const now = Date.now()
+                const remaining = Math.min(1500 - (now - this.pulseAt), 3000 - (now - this.lastSuccess))
+                if (remaining > 0 && now >= this.pulseAt && now >= this.lastSuccess) {
+                    this.scheduleNative(client, remaining)
+                    return
+                }
+            }
             this.nativeBusy = true
             const started = Date.now()
             const programRevision = this.programRevision
@@ -328,9 +380,10 @@ class ObsConnector implements Connector {
             let nextDelay = 100
             try {
                 const previous = this.nativeSnapshot
-                const compact = previous?.programViews && previous.previewViews && started < this.inventoryDue
+                const compact = !this.focused && previous?.programViews && previous.previewViews && started < this.inventoryDue
                 const response = await this.request(client, 'CallVendorRequest', epoch, {vendorName: 'sunjooan-tally', requestType: 'GetSnapshot',
-                    requestData: {watchBus: true, busOnly: !!compact}})
+                    requestData: this.watchId ? {watchId: this.watchId, watchBus: true} :
+                        {watchBus: true, busOnly: !!compact, ...(this.targets.length ? {targets: this.targets} : {})}})
                 if (!this.canRequest(client, epoch)) return
                 // A response captured before the latest bus/item event must not
                 // overwrite newer CUT state. Retry without the normal poll wait.
@@ -339,23 +392,44 @@ class ObsConnector implements Connector {
                     return
                 }
                 const data = response.responseData
-                if (data?.busOnly === true && !compact) throw new Error("Missing full OBS inventory")
-                if (data?.busOnly === true && ( !previous || data.collection !== previous.collection ||
-                    !Array.isArray(data.programViews) || !Array.isArray(data.previewViews))) {
-                    this.inventoryDue = 0
+                if (this.watchId && data?.expired === true) {
+                    this.watchId = 0
+                    this.pulseAt = 0
                     nextDelay = 0
                     return
                 }
-                try {
-                    this.nativeSnapshot = parseNativeSnapshot(data, data?.busOnly ? previous : null)
-                } catch (error) {
-                    // A newly added root may precede its structural notification.
-                    if (!data?.busOnly) throw error
-                    this.inventoryDue = 0
-                    nextDelay = 0
-                    return
+                const wasFocused = this.focused
+                this.focused = data?.focused === true && this.targets.length > 0
+                this.watchId = this.focused && typeof data.watchId === 'number' && Number.isSafeInteger(data.watchId) && data.watchId > 0 ? data.watchId : 0
+                if (this.focused) {
+                    // Focused views are self-contained. Never merge them into the assignment catalog.
+                    const roots = (rows: any) => rows.map(({name}) => ({name}))
+                    const programScenes = roots(data.programViews), previewScenes = roots(data.previewViews)
+                    const names = new Set<string>([...programScenes, ...previewScenes].map(row => row.name))
+                    this.nativeSnapshot = parseNativeSnapshot({...data, busOnly: false, programScenes, previewScenes,
+                        scenes: [...names].map(name => ({name, all: [], visible: []}))})
+                    this.nativeInventory = ''
+                    this.inventoryDue = Infinity
+                    if (!wasFocused && this.communicator.emitter?.channelReaders) this.scheduleSceneRefresh(0)
+                } else {
+                    if (data?.busOnly === true && !compact) throw new Error("Missing full OBS inventory")
+                    if (data?.busOnly === true && ( !previous || data.collection !== previous.collection ||
+                        !Array.isArray(data.programViews) || !Array.isArray(data.previewViews))) {
+                        this.inventoryDue = 0
+                        nextDelay = 0
+                        return
+                    }
+                    try {
+                        this.nativeSnapshot = parseNativeSnapshot(data, data?.busOnly ? previous : null)
+                    } catch (error) {
+                        // A newly added root may precede its structural notification.
+                        if (!data?.busOnly) throw error
+                        this.inventoryDue = 0
+                        nextDelay = 0
+                        return
+                    }
+                    if (!data.busOnly) this.inventoryDue = Date.now() + inventoryMs
                 }
-                if (!data.busOnly) this.inventoryDue = Date.now() + inventoryMs
                 this.lastSuccess = Date.now()
                 this.failures = 0
                 this.busRevision = typeof data.busRevision === "number" && Number.isSafeInteger(data.busRevision) && data.busRevision >= 0 ? data.busRevision : -1
@@ -368,9 +442,9 @@ class ObsConnector implements Connector {
                 if (!this.lastReport || this.lastSuccess - this.lastReport >= 1000) {
                     this.lastReport = this.lastSuccess
                     this.publishLinkStatus({...readObsLinkStatus(data), lastSuccess: this.lastSuccess,
-                        latencyMs: this.lastSuccess - started, failures: 0, busOnly: data.busOnly === true})
+                        latencyMs: this.lastSuccess - started, failures: 0, busOnly: this.focused || data.busOnly === true})
                 }
-                if (data.busOnly) { this.notifyChanged(); return }
+                if (this.focused || data.busOnly) { this.notifyChanged(); return }
                 const inventory = JSON.stringify(this.nativeSnapshot.scenes.map(scene => [scene.name, scene.all]))
                 if (inventory !== this.nativeInventory) {
                     this.nativeInventory = inventory
@@ -379,7 +453,9 @@ class ObsConnector implements Connector {
                 this.notifyChanged()
             } catch (error) {
                 if (!this.canRequest(client, epoch)) return
-                if (this.nativeSnapshot) this.scheduleSceneRefresh()
+                if (this.nativeSnapshot || this.targets.length) this.scheduleSceneRefresh()
+                this.watchId = 0
+                this.focused = false
                 this.nativeSnapshot = null
                 this.nativeInventory = ''
                 this.busRevision = -1
@@ -565,6 +641,15 @@ class ObsConnector implements Connector {
         const revision = this.programRevision
         const sourceRevision = this.sourceRevision
         const epoch = this.collectionEpoch
+        let catalog: NativeSnapshot | null = null
+        if (this.focused) {
+            if (!this.communicator.emitter?.channelReaders) return
+            const result = await this.request(client, 'CallVendorRequest', epoch, {
+                vendorName: 'sunjooan-tally', requestType: 'GetSnapshot', requestData: {busOnly: false}
+            })
+            if (!this.canRequest(client, epoch)) return
+            catalog = parseNativeSnapshot(result.responseData)
+        }
         const data = await this.request(client, 'GetSceneList')
         const names = data.scenes.map(scene => String(scene.sceneName))
         const sources = new Set<string>()
@@ -616,7 +701,7 @@ class ObsConnector implements Connector {
             visible[name] = snapshot.visible
         }
         if (!this.canRequest(client, epoch) || sourceRevision !== this.sourceRevision) return
-        for (const scene of this.nativeSnapshot?.scenes || []) {
+        for (const scene of (catalog || this.nativeSnapshot)?.scenes || []) {
             if (!names.includes(scene.name)) continue
             selectable[scene.name] = Array.from(new Set([...selectable[scene.name], ...scene.all]))
             for (const source of scene.all) { sources.add(source); categories[source] = categories[source] || 'source' }
@@ -673,6 +758,8 @@ class ObsConnector implements Connector {
     }
 
     disconnect() {
+        this.communicator.emitter?.removeListener?.('config.changed.tallies', this.patchChanged)
+        this.communicator.emitter?.removeListener?.('obs.catalog.open', this.catalogOpened)
         this.stopped = true
         const client = this.obs
         this.obs = null

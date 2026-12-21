@@ -28,7 +28,9 @@ static bool collectionChanging = false;
 static std::atomic<bool> stopping{false};
 static bool frontendExitSeen = false;
 
+using Targets = std::set<std::string>;
 struct Graph {
+    const Targets *focus = nullptr;
     bool directLink = false;
     struct Edge { Ref child; bool visible; int64_t itemId; };
     std::unordered_map<obs_source_t *, std::vector<Edge>> cache;
@@ -43,7 +45,12 @@ struct Graph {
             if (visited.size() > 8192) throw std::runtime_error("Root limit exceeded");
             if (obs_source_is_scene(node)) {
                 const std::string name = obs_source_get_name(node);
-                if (obs_obj_is_private(node) && publicScenes.count(name)) rootAliases[node] = name;
+                if (obs_obj_is_private(node)) {
+                    if (focus) {
+                        Ref original(obs_get_source_by_name(name.c_str()), obs_source_release);
+                        if (original && obs_source_is_scene(original.get())) rootAliases[node] = name;
+                    } else if (publicScenes.count(name)) rootAliases[node] = name;
+                }
                 return;
             }
             if (obs_source_get_type(node) == OBS_SOURCE_TYPE_TRANSITION)
@@ -120,9 +127,10 @@ struct Graph {
             if (!node || !visited.insert(node).second) return;
             if (depth > 128 || visited.size() > 8192) throw std::runtime_error("Bus limit exceeded");
             const auto name = publicName(node);
-            if (publicScenes.count(name)) {
+            if (focus ? (!name.empty() && obs_source_is_scene(node) && !obs_source_is_group(node)) : publicScenes.count(name)) {
                 auto path = visible(node); path.erase(name);
-                rows[name].insert(path.begin(), path.end());
+                if (!focus || focus->count(name) || !path.empty())
+                    rows[name].insert(path.begin(), path.end());
             }
             for (const auto &edge : children(node)) if (edge.visible) self(self, edge.child.get(), depth + 1);
         };
@@ -188,7 +196,7 @@ struct Graph {
             if (!node || !visited.insert(node).second) return;
             if (depth > 128 || visited.size() > 8192) throw std::runtime_error("Path limit exceeded");
             const auto name = publicName(node);
-            if (!name.empty()) result.insert(name);
+            if (!name.empty() && (!focus || focus->count(name))) result.insert(name);
             for (const auto &edge : children(node)) if (edge.visible) self(self, edge.child.get(), depth + 1);
         };
         walk(walk, root, 0); return result;
@@ -214,8 +222,7 @@ MODULE_EXPORT obs_data_t *tally_bridge_root_snapshot(obs_source_t *root) {
         auto *data = obs_data_create(); obs_data_set_array(data, "visible", visible.get()); return data;
     } catch (...) { return nullptr; }
 }
-static void snapshotUi(void *param) {
-    auto *response = static_cast<obs_data_t *>(param);
+static void snapshotUi(obs_data_t *response, const Targets *focus = nullptr) {
     obs_data_set_int(response, "protocol", 1);
     obs_data_set_string(response, "version", TALLY_VERSION);
     obs_data_set_string(response, "author", "SunjooAn");
@@ -241,12 +248,14 @@ static void snapshotUi(void *param) {
         obs_frontend_source_list list{};
         ~Scenes() { obs_frontend_source_list_free(&list); }
     } scenes;
-    obs_frontend_get_scenes(&scenes.list);
+    // In focused mode discover roots only along the active PGM/PVW paths.
+    if (!focus) obs_frontend_get_scenes(&scenes.list);
     if (scenes.list.sources.num > 512) return;
     char *collection = obs_frontend_get_current_scene_collection();
     obs_data_set_string(response, "collection", collection ? collection : ""); bfree(collection);
     try {
         Graph graph;
+        graph.focus = focus;
         Array rows(obs_data_array_create(), obs_data_array_release);
         for (size_t i = 0; i < scenes.list.sources.num; ++i)
             graph.publicScenes.insert(obs_source_get_name(scenes.list.sources.array[i]));
@@ -287,6 +296,15 @@ static void snapshotUi(void *param) {
             }
             return result;
         };
+        if (focus) {
+            auto pgm = views(program.get()), pvw = views(preview.get());
+            obs_data_set_array(response, "programViews", pgm.get());
+            obs_data_set_array(response, "previewViews", pvw.get());
+            obs_data_set_bool(response, "focused", true);
+            obs_data_set_bool(response, "controller_direct", graph.directLink);
+            obs_data_set_bool(response, "ready", true);
+            return;
+        }
         auto pgm = roots(program.get()), pvw = roots(preview.get());
         auto pgmViews = views(program.get()), pvwViews = views(preview.get());
         obs_data_set_array(response, "programViews", pgmViews.get());
@@ -306,11 +324,33 @@ static ULONGLONG leaseUntil = 0, lastPulse = 0;
 static long long revision = 0;
 static std::string lastBus;
 static bool sampling = false;
+// Independent authenticated hubs may share the same OBS instance. Expire interests
+// individually and broadcast only a revision number for the union of live targets.
+static std::unordered_map<std::string, ULONGLONG> interests;
+static ULONGLONG unrestrictedUntil = 0;
+struct Subscription { Targets names; ULONGLONG expires; };
+static std::unordered_map<long long, Subscription> subscriptions;
+static long long nextSubscription = 1;
+static void pruneSubscriptions(ULONGLONG now) {
+    for (auto it = subscriptions.begin(); it != subscriptions.end();) {
+        if (it->second.expires <= now) it = subscriptions.erase(it);
+        else ++it;
+    }
+}
+static Targets liveTargets(ULONGLONG now) {
+    Targets result;
+    for (auto it = interests.begin(); it != interests.end();) {
+        if (it->second <= now) it = interests.erase(it);
+        else { if (now >= unrestrictedUntil) result.insert(it->first); ++it; }
+    }
+    return result;
+}
 
 static void stopWatching() {
     if (watcher) KillTimer(watcher, 1);
     leaseUntil = lastPulse = 0;
     lastBus.clear();
+    subscriptions.clear(); interests.clear(); unrestrictedUntil = 0;
 }
 static void closeWatcher() {
     stopWatching();
@@ -328,7 +368,8 @@ static LRESULT CALLBACK onWatch(HWND hwnd, UINT msg, WPARAM id, LPARAM arg) {
     try {
         Data bus(obs_data_create(), obs_data_release);
         obs_data_set_bool(bus.get(), "busOnly", true);
-        snapshotUi(bus.get());
+        const auto active = liveTargets(now);
+        snapshotUi(bus.get(), active.empty() ? nullptr : &active);
         if (obs_data_get_bool(bus.get(), "ready") && !collectionChanging && !stopping.load() && vendor && leaseUntil) {
             const char *json = obs_data_get_json(bus.get());
             if (!json) throw std::runtime_error("No bus data");
@@ -360,12 +401,46 @@ static bool watchBus() {
     leaseUntil = GetTickCount64() + 5000;
     return true;
 }
-struct SnapshotJob { obs_data_t *response; bool subscribe; };
+struct SnapshotJob { obs_data_t *response; bool subscribe; Targets focus; long long key; };
 static void getSnapshotUi(void *arg) {
-    const auto &job = *static_cast<SnapshotJob *>(arg);
-    snapshotUi(job.response);
-    if (job.subscribe && !stopping.load() && !collectionChanging && obs_data_get_bool(job.response, "ready") && watchBus())
-        obs_data_set_int(job.response, "busRevision", revision);
+    auto &job = *static_cast<SnapshotJob *>(arg);
+    if (stopping.load() || collectionChanging) return;
+    pruneSubscriptions(GetTickCount64());
+    if (job.key > 0) {
+        const auto match = subscriptions.find(job.key);
+        if (match == subscriptions.end()) {
+            obs_data_set_bool(job.response, "expired", true);
+            return;
+        }
+        try { job.focus = match->second.names; } catch (...) { return; }
+    }
+    // Match the timer's field order for the single-subscriber comparison below.
+    if (!job.focus.empty()) obs_data_set_bool(job.response, "busOnly", true);
+    snapshotUi(job.response, job.focus.empty() ? nullptr : &job.focus);
+    if (job.subscribe && !stopping.load() && !collectionChanging && obs_data_get_bool(job.response, "ready") && watchBus()) {
+        try {
+            if (job.focus.empty() || interests.size() + job.focus.size() > 4096) unrestrictedUntil = leaseUntil;
+            else for (const auto &name : job.focus) interests[name] = leaseUntil;
+            if (!job.focus.empty()) {
+                if (!job.key && subscriptions.size() < 32) {
+                    job.key = nextSubscription++;
+                    subscriptions.emplace(job.key, Subscription{job.focus, leaseUntil});
+                }
+                if (job.key > 0) {
+                    subscriptions.at(job.key).expires = leaseUntil;
+                    // A CUT/item event already made the only hub read this exact frame.
+                    // Never mask changes from another hub or a legacy subscriber.
+                    const auto now = GetTickCount64();
+                    if (subscriptions.size() == 1 && now >= unrestrictedUntil && liveTargets(now) == job.focus) {
+                        const char *frame = obs_data_get_json(job.response);
+                        if (frame) lastBus = frame;
+                    }
+                    obs_data_set_int(job.response, "watchId", job.key);
+                }
+            }
+            obs_data_set_int(job.response, "busRevision", revision);
+        } catch (...) { stopWatching(); }
+    }
 }
 static void snapshot(obs_data_t *request, obs_data_t *response, void *) {
     if (stopping.load(std::memory_order_acquire)) {
@@ -373,7 +448,20 @@ static void snapshot(obs_data_t *request, obs_data_t *response, void *) {
     }
     // The vendor request worker waits until all borrowed frontend values have been captured.
     obs_data_set_bool(response, "busOnly", request && obs_data_get_bool(request, "busOnly"));
-    SnapshotJob job{response, request && obs_data_get_bool(request, "watchBus")};
+    SnapshotJob job{response, request && obs_data_get_bool(request, "watchBus"), {}, request ? obs_data_get_int(request, "watchId") : 0};
+    if (request) {
+        Array targets(obs_data_get_array(request, "targets"), obs_data_array_release);
+        const auto count = targets ? obs_data_array_count(targets.get()) : 0;
+        if (count > 512) return;
+        try {
+            for (size_t i = 0; i < count; ++i) {
+                Data item(obs_data_array_item(targets.get(), i), obs_data_release);
+                const auto *name = item ? obs_data_get_string(item.get(), "name") : nullptr;
+                if (!name || !*name || strlen(name) > 4096) return;
+                job.focus.insert(name);
+            }
+        } catch (...) { return; }
+    }
     obs_queue_task(OBS_TASK_UI, getSnapshotUi, &job, true);
 }
 static void frontendEvent(enum obs_frontend_event event, void *) {
